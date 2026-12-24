@@ -2393,6 +2393,51 @@ server is known to refuse, so `--dry-run` catches it before anything is queued: 
 **Suggested test, deterministic.** A wiremock `PUT` answering `412` with code `2002`: `add`
 must exit non-zero and print the message, and must not print `Sent.`.
 
+### ~~BUG-36~~ — FIXED 2026-12-24 — several processes sending at once make duplicate tasks
+
+Five `tui-do add` at the same moment left 17 to 25 tasks on the server, and only one copy of
+each kept its label. The drain reads an entry, sends it and settles it, and `RUNNING` stops a
+second drain only inside one process, so each `add` sent the whole queue.
+
+**The fix:** `Store::push_turn` (`store/turn.rs`). `Sync::push_with` takes an exclusive lock
+on `tui-do.db.push-lock` before it reads the queue, and waits up to 30 seconds for it. The
+drain was written for one pass at a time (`sync/queue.rs`), so claiming entries one by one
+would have broken its ordering; this keeps that assumption true instead. The kernel frees the
+lock when its holder exits, so a crash needs no expiry. A filesystem that cannot lock sends
+without it, as before. An older tui-do running beside a new one takes no lock.
+
+A create can now be sent by a process other than the one that queued it, so its refusal is
+kept in `sync_state` (`refused_create`) for `tui-do add` to report. A refused *label* sent by
+another process is not reported by the `add` that queued it.
+
+Tests: `two_processes_pushing_one_store_send_a_create_once`,
+`five_adds_at_once_make_five_tasks`,
+`a_refusal_heard_by_another_process_is_still_an_error`.
+
+### ~~BUG-37~~ — FIXED 2026-12-24 — a new user is told the keys have changed
+
+The notice was owed to any store that had synced, which a new one has by its second launch.
+A store that has never synced is now marked as not owed it. Someone who installed 1.2.0 to
+1.2.2 fresh and never dismissed the notice still sees it until they do.
+
+### ~~BUG-38~~ — FIXED 2026-12-24 — a failed change can wait out the whole sync interval
+
+A failed entry's backoff starts at five seconds, and nothing looked again when it ended. An
+interface opened inside it skipped the entry at startup and left it for the next timer pass,
+five minutes by default, unless `r` was pressed. The sync timer now looks every five seconds
+for a failed entry that has come due and pushes. The backoff itself is unchanged.
+
+### ~~BUG-39~~ — FIXED 2026-12-24 — the x86-64 release crashes on processors without AVX2
+
+v1.1.0 to v1.2.2 die with "Illegal instruction" on `add` and in the interface. v1.0.2 runs.
+Between them GitHub's `ubuntu-latest` moved from 24.04 to 26.04, whose runners install
+Ubuntu's `amd64v3` packages, and that GCC compiles C for AVX2 by default. The release job's
+log shows `musl-tools_1.2.5-3build1_amd64v3.deb`.
+
+**The fix:** the x86-64 leg builds on `ubuntu-24.04`, and `scripts/check-baseline-cpu.sh`
+runs the result on an emulated processor without AVX before it is published. The check fails
+v1.2.2 and passes v1.0.2. **Not proven until the next tag:** the workflow itself has not run.
+
 ## Minor
 
 - ~~**Found driving the key remap on dev, 2026-11-09:** `t`, `U`, `C-r`, `U` in quick
