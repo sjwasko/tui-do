@@ -70,8 +70,8 @@ const fn natural_min(column: Column) -> u16 {
 /// Minimums first, then maximums are respected, then whatever is left goes to the columns
 /// that did not name a maximum — with the title taking the remainder, because a truncated
 /// title costs more than a truncated project name. When even the minimums do not fit,
-/// columns are dropped from the right rather than squeezed into illegibility; the title
-/// is never dropped.
+/// columns are dropped from the right rather than squeezed into illegibility; the due date
+/// is the last of them to go, and the title is never dropped.
 #[must_use]
 pub fn measure(layout: &ColumnLayout, available: u16) -> Vec<MeasuredColumn> {
     let specs: Vec<&ColumnSpec> = layout.columns.iter().collect();
@@ -101,9 +101,10 @@ pub fn measure(layout: &ColumnLayout, available: u16) -> Vec<MeasuredColumn> {
 
     // Drop from the right until the minimums fit, keeping the title whatever happens.
     while kept.len() > 1 && total(&widths, kept.len()) > available {
-        let droppable = kept
-            .iter()
-            .rposition(|spec| spec.column != Column::Title)
+        let last_but =
+            |spared: &[Column]| kept.iter().rposition(|spec| !spared.contains(&spec.column));
+        let droppable = last_but(&[Column::Title, Column::DueDate])
+            .or_else(|| last_but(&[Column::Title]))
             .unwrap_or(0);
         kept.remove(droppable);
         widths.remove(droppable);
@@ -705,7 +706,7 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_terminal_drops_columns_from_the_right_and_keeps_the_title() {
+    fn a_narrow_terminal_drops_columns_from_the_right_but_the_title_and_due_date() {
         let measured = measure(
             &layout(vec![
                 ColumnSpec::new(Column::Title),
@@ -716,7 +717,7 @@ mod tests {
             34,
         );
         let kept: Vec<Column> = measured.iter().map(|column| column.column).collect();
-        assert_eq!(kept, vec![Column::Title, Column::Project]);
+        assert_eq!(kept, vec![Column::Title, Column::DueDate]);
         assert!(measured.iter().map(|c| c.width).sum::<u16>() + GAP <= 34);
     }
 
