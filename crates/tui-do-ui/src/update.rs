@@ -2116,22 +2116,17 @@ fn apply_edit(model: &mut Model, draft: EditDraft, unknown: Unknown) -> Vec<Effe
     // the wrong zone moved the date a day as well, whatever field was edited.
     // An empty field clears the date. Anything else goes through the quick-add parser, so
     // the field understands `tomorrow` and `next friday` and not just `24/12/2026`.
-    if draft.due.is_untouched() {
-        // Untouched: `after` already carries `before`'s due date.
-    } else if draft.due.text().is_empty() {
-        after.due_date = None.into();
-    } else {
-        let parsed = quickadd::parse_due(draft.due.text(), &model.now);
-        match parsed {
-            Some(due) => match quickadd::date_refusal("due", due) {
-                Some(refusal) => notes.push(format!("Due date kept: {refusal}")),
-                None => after.due_date = Some(due).into(),
-            },
-            None => notes.push(format!(
-                "{:?} is not a date tui-do understands",
-                draft.due.text()
-            )),
-        }
+    let due = quickadd::parse_due(draft.due.text(), &model.now);
+    match retyped(&draft.due, "due", due) {
+        Ok(Some(due)) => after.due_date = due.into(),
+        Ok(None) => {}
+        Err(note) => notes.push(note),
+    }
+    let start = quickadd::parse_start(draft.start.text(), &model.now);
+    match retyped(&draft.start, "start", start) {
+        Ok(Some(start)) => after.start_date = start.into(),
+        Ok(None) => {}
+        Err(note) => notes.push(note),
     }
 
     // A project name is a label, not a key -- two of them can read "Inbox". Resolving an
@@ -2258,6 +2253,31 @@ fn apply_edit(model: &mut Model, draft: EditDraft, unknown: Unknown) -> Vec<Effe
 enum Unknown {
     /// Stop and ask whether to create it. What a submission does when it first arrives.
     Ask,
+/// What a date field asks for, `parsed` being what it reads as: `None` to leave the date
+/// alone, `Some(None)` to clear it. An error is why the date was kept.
+fn retyped(
+    field: &Prefilled,
+    name: &str,
+    parsed: Option<jiff::Timestamp>,
+) -> Result<Option<Option<jiff::Timestamp>>, String> {
+    if field.is_untouched() {
+        return Ok(None);
+    }
+    if field.text().is_empty() {
+        return Ok(Some(None));
+    }
+    let Some(at) = parsed else {
+        return Err(format!(
+            "{:?} is not a date tui-do understands",
+            field.text()
+        ));
+    };
+    match quickadd::date_refusal(name, at) {
+        Some(refusal) => Err(format!("Not set: {refusal}")),
+        None => Ok(Some(Some(at))),
+    }
+}
+
     /// Leave it off and say so in the toast. What resuming does, so a question that has
     /// been answered is never asked twice — including when the answer was yes and the
     /// create was then rejected, which is the loop this exists to close.

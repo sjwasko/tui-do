@@ -1204,7 +1204,7 @@ fn a_clipped_edit_form_scrolls_to_the_focused_field() {
     let key = |model: &mut Model, code: KeyCode| {
         update(model, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)));
     };
-    for _ in 0..5 {
+    for _ in 0..6 {
         key(&mut model, KeyCode::Tab);
     }
     for c in "zzq".chars() {

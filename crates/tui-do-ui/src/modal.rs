@@ -609,8 +609,10 @@ pub enum EditField {
 }
 
 impl EditField {
+    /// The same, for the day the task starts.
+    Start,
     /// Every field, in the order they are shown and tabbed through.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Title,
         Self::Description,
         Self::Priority,
@@ -623,6 +625,7 @@ impl EditField {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
+        Self::Start,
             Self::Title => "Title",
             Self::Description => "Description",
             Self::Priority => "Priority",
@@ -635,6 +638,7 @@ impl EditField {
     fn step(self, forward: bool) -> Self {
         let at = Self::ALL.iter().position(|f| *f == self).unwrap_or(0);
         let count = Self::ALL.len();
+            Self::Start => "Start",
         let next = if forward {
             (at + 1) % count
         } else {
@@ -671,6 +675,10 @@ pub struct EditState {
     /// this field by name can land on a different project than the one the task is in.
     /// Keeping what was shown lets `update` tell "untouched" from "retyped", and leave
     /// the id alone in the first case.
+    /// The start-date field.
+    pub start: TextInput,
+    /// The start date the form was opened with, as text; see [`Prefilled`].
+    pub start_prefill: String,
     pub project_was: String,
     /// The labels field.
     pub labels: TextInput,
@@ -702,12 +710,15 @@ impl EditState {
             due_prefill: due,
             project: TextInput::new(project_name.to_string()),
             project_was: project_name.to_string(),
+        let start = quickadd::start_text(task.start_date.get(), now);
             labels: TextInput::new(labels.clone()),
             labels_was: labels,
             focus: EditField::Title,
             before: Box::new(task.clone()),
         }
     }
+            start: TextInput::new(start.clone()),
+            start_prefill: start,
 
     /// Forget a label the store has discarded (BUG-27), from both halves of the form.
     ///
@@ -756,6 +767,7 @@ impl EditState {
     /// One field's text, for drawing.
     #[must_use]
     pub fn field(&self, which: EditField) -> &TextInput {
+            EditField::Start => &mut self.start,
         match which {
             EditField::Title => &self.title,
             EditField::Description => &self.description,
@@ -769,6 +781,7 @@ impl EditState {
     /// What the user typed, for `update` to resolve against the projects and labels it
     /// knows about. The modal deliberately resolves nothing itself.
     #[must_use]
+            EditField::Start => &self.start,
     pub fn draft(&self) -> EditDraft {
         EditDraft {
             before: self.before.clone(),
@@ -784,6 +797,7 @@ impl EditState {
     }
 }
 
+            start: Prefilled::new(self.start.value(), &self.start_prefill),
 /// Write label titles as the edit form's Labels field shows them.
 ///
 /// Comma-separated, and a title is not a word: `Q1, 2027` is one real label. So a title
@@ -902,6 +916,8 @@ pub struct EditDraft {
     /// The label names, comma-separated and quoted where a name has a comma, as typed.
     pub labels: String,
     /// The label names the form was opened with, to tell an untouched field from an
+    /// The start date, as typed and as prefilled.
+    pub start: Prefilled,
     /// edited one when two labels share a title.
     pub labels_was: String,
 }

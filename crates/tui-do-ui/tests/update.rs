@@ -4335,7 +4335,7 @@ fn the_edit_form_asks_about_a_new_label_too() {
     // typo in the Labels field pollutes the same global pool.
     let mut model = with_labels(vec![label(4, "urgent")], Vec::new());
     press(&mut model, 'e');
-    for _ in 0..5 {
+    for _ in 0..6 {
         press_code(&mut model, KeyCode::Tab);
     }
     for c in "waiting".chars() {
@@ -4375,7 +4375,7 @@ fn an_adoption_reaches_the_edit_the_question_is_holding() {
     // the server has just named and attach it again under the id it no longer has.
     let mut model = with_labels(vec![label(-1, "next")], vec![label(-1, "next")]);
     press(&mut model, 'e');
-    for _ in 0..5 {
+    for _ in 0..6 {
         press_code(&mut model, KeyCode::Tab);
     }
     for c in ", waiting".chars() {
@@ -5855,7 +5855,7 @@ fn a_label_with_a_comma_in_its_title_survives_an_edited_labels_field() {
         vec![label(5, "Q1, 2027")],
     );
     press(&mut model, 'e');
-    for _ in 0..5 {
+    for _ in 0..6 {
         press_code(&mut model, KeyCode::Tab);
     }
     for c in ", urgent".chars() {

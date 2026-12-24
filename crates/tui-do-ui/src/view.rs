@@ -485,6 +485,10 @@ fn preview_lines(model: &Model, task: &Task, inner: Rect, budget: usize) -> Vec<
         &rows::relative_date(task.due_date.get(), &model.now),
         theme,
     ));
+    if let Some(start) = task.start_date.get() {
+        let start = rows::relative_date(Some(start), &model.now);
+        lines.push(field(" Start", &start, theme));
+    }
     if task.has_priority() {
         lines.push(Line::from(vec![
             Span::styled(format!(" {:<9}", "Priority"), theme.muted()),
