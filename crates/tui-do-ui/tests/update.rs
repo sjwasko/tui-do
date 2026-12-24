@@ -209,7 +209,8 @@ fn a_page_moves_by_the_height_of_the_list() {
     let _ = reload_everything(&mut model);
     let tasks: Vec<Task> = (1..=50).map(|n| task(n, &format!("task {n}"))).collect();
     answer(&mut model, tasks);
-    let rows = model.frames().list_rows();
+    // One line of the body is the "No date" heading.
+    let rows = usize::from(model.frames().list_body().height) - 1;
     assert!(rows > 1);
 
     update(
@@ -3826,7 +3827,8 @@ fn the_sidebar_scrolls_to_follow_the_selection() {
             .frames()
             .sidebar
             .expect("the sidebar is showing")
-            .height,
+            .height
+            - 2,
     );
     let rows = tui_do_ui::sidebar::rows(&model.data.projects, &model.data.counts, &model.sidebar);
     let index = rows
@@ -6262,6 +6264,32 @@ fn a_task_deleted_elsewhere_is_named() {
         update(&mut model, Msg::Sync(SyncEvent::Vanished { titles }));
         assert_eq!(model.status.toast.clone().unwrap().text, said);
     }
+}
+
+#[test]
+fn z_c_goes_round_the_color_sets_and_remembers_each() {
+    use tui_do_ui::theme::{ColorDepth, ColorSet, Mode, Theme};
+
+    let mut model = loaded();
+    model.theme = Theme::new(ColorDepth::TrueColor).with_mode(Mode::Light);
+    for (colors, said) in [
+        (ColorSet::Green, "Soft green"),
+        (ColorSet::Calm, "Calm blue"),
+        (ColorSet::Blue, "Vikunja blue"),
+    ] {
+        press(&mut model, 'z');
+        let effects = press(&mut model, 'c');
+        assert_eq!(model.theme.colors(), colors);
+        assert_eq!(model.theme.mode(), Mode::Light, "light stays light");
+        assert_eq!(model.status.toast.as_ref().unwrap().text, said);
+        assert!(effects
+            .iter()
+            .any(|e| matches!(e, Effect::RememberColors(c) if *c == colors)));
+    }
+
+    model.theme = Theme::new(ColorDepth::None);
+    press(&mut model, 'z');
+    assert!(press(&mut model, 'c').is_empty());
 }
 
 #[test]

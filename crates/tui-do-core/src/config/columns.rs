@@ -165,8 +165,12 @@ impl ColumnLayout {
         vec![
             Self {
                 name: "default".to_string(),
-                description: Some("Title, project, labels and due date".to_string()),
+                description: Some("Priority, title, project, labels and due date".to_string()),
                 columns: vec![
+                    ColumnSpec {
+                        max_width: Some(3),
+                        ..ColumnSpec::new(Column::Priority)
+                    },
                     ColumnSpec {
                         min_width: Some(20),
                         ..ColumnSpec::new(Column::Title)

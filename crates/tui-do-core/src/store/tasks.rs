@@ -100,8 +100,14 @@ pub const DUE_SOON_DAYS: i8 = 7;
 /// both ask here, so they cannot disagree.
 #[must_use]
 pub fn due_soon_before(now: &crate::ZonedTime) -> jiff::Timestamp {
+    midnight_after(now, DUE_SOON_DAYS)
+}
+
+/// The midnight that ends the day `days` from today, by the user's calendar.
+#[must_use]
+pub fn midnight_after(now: &crate::ZonedTime, days: i8) -> jiff::Timestamp {
     now.date()
-        .saturating_add(jiff::Span::new().days(DUE_SOON_DAYS + 1))
+        .saturating_add(jiff::Span::new().days(i64::from(days) + 1))
         .to_zoned_datetime(now.time_zone().clone())
         .map_or(jiff::Timestamp::MAX, |midnight| midnight.timestamp())
 }
@@ -117,6 +123,8 @@ pub struct ProjectCounts {
     pub due_soon: i64,
     /// Open tasks whose due date has passed, all of them in `due_soon` too.
     pub overdue: i64,
+    /// Open tasks still to come before midnight, all of them in `due_soon` too.
+    pub due_today: i64,
 }
 
 impl ProjectCounts {
@@ -312,7 +320,11 @@ impl Store {
     /// # Errors
     /// [`crate::CoreError::Store`] on any SQL failure.
     pub async fn project_task_counts(&self, now: &crate::ZonedTime) -> Result<ProjectCounts> {
-        let (soon, now) = (rfc3339(due_soon_before(now)), rfc3339(now.timestamp()));
+        let bounds = [
+            rfc3339(due_soon_before(now)),
+            rfc3339(now.timestamp()),
+            rfc3339(midnight_after(now, 0)),
+        ];
         self.read(move |connection| {
             let mut statement = connection.prepare(
                 "SELECT project_id,
@@ -348,11 +360,12 @@ impl Store {
                 },
             )?;
 
-            let (due_soon, overdue) = connection.query_row(
-                "SELECT count(*), coalesce(sum(due_date < ?2), 0)
+            let (due_soon, overdue, due_today) = connection.query_row(
+                "SELECT count(*), coalesce(sum(due_date < ?2), 0),
+                        coalesce(sum(due_date >= ?2 AND due_date < ?3), 0)
                    FROM tasks WHERE done = 0 AND due_date < ?1",
-                [soon, now],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                bounds,
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
 
             Ok(ProjectCounts {
@@ -360,6 +373,7 @@ impl Store {
                 favorites,
                 due_soon,
                 overdue,
+                due_today,
             })
         })
         .await
@@ -1348,6 +1362,7 @@ mod tests {
                 due(2, "first second out", "2027-03-20T04:00:00Z"),
                 due(3, "overdue", "2027-03-01T12:00:00Z"),
                 due(4, "an hour ago", "2027-03-12T19:00:00Z"),
+                due(7, "tonight", "2027-03-13T04:59:59Z"),
                 task(5, "no date"),
                 finished,
             ])
@@ -1366,10 +1381,14 @@ mod tests {
             .await
             .unwrap();
         let titles: Vec<&str> = listed.iter().map(|task| task.title.as_str()).collect();
-        assert_eq!(titles, ["overdue", "an hour ago", "last second in"]);
+        assert_eq!(
+            titles,
+            ["overdue", "an hour ago", "tonight", "last second in"]
+        );
 
         let counts = store.project_task_counts(&now).await.unwrap();
-        assert_eq!((counts.due_soon, counts.overdue), (3, 2));
+        assert_eq!((counts.due_soon, counts.overdue), (4, 2));
+        assert_eq!(counts.due_today, 1);
     }
 
     #[tokio::test]

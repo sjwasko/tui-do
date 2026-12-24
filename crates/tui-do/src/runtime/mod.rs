@@ -30,14 +30,14 @@ use tui_do_api::Client;
 use tui_do_core::models::ProjectId;
 use tui_do_core::store::{
     refused_create, LabelFilter, LabelSort, Mutation, ProjectFilter, ProjectSort, Subject,
-    COLOR_MODE, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL,
+    COLOR_MODE, COLOR_SET, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL,
 };
 use tui_do_core::sync::Reach;
 use tui_do_core::{Config, Store, Sync, SyncEvent};
 use tui_do_ui::modal::KeysChangedState;
 use tui_do_ui::model::landing_scope;
 use tui_do_ui::model::UrlAction;
-use tui_do_ui::theme::{ColorDepth, Mode, Theme};
+use tui_do_ui::theme::{ColorDepth, ColorSet, Mode, Theme};
 use tui_do_ui::update::reload_everything;
 use tui_do_ui::{update, view, Effect, Model, Msg};
 
@@ -120,7 +120,9 @@ pub async fn run(config: Config, config_path: std::path::PathBuf) -> anyhow::Res
     let size = guard.size().unwrap_or((120, 40));
 
     let mut model = Model::new(&config, scope, now(), size);
-    model.theme = Theme::new(color_depth()).with_mode(remembered_mode(&store).await);
+    model.theme = Theme::new(color_depth())
+        .with_mode(remembered_mode(&store).await)
+        .with_colors(remembered_colors(&store).await);
     model.url_action = url_action();
     model.version = crate::VERSION.to_string();
     if keys_notice_owed(&store).await {
@@ -622,6 +624,13 @@ fn perform(effect: Effect, store: &Store, sync: Option<&Arc<Sync>>, tx: &LoopTx)
             spawn_effect(tx.clone(), async move {
                 // A failure costs one more press of `z t` next launch.
                 let _ = store.set_state(COLOR_MODE, mode.as_str()).await;
+            });
+        }
+        Effect::RememberColors(colors) => {
+            let store = store.clone();
+            spawn_effect(tx.clone(), async move {
+                // As above, for `z c`.
+                let _ = store.set_state(COLOR_SET, colors.as_str()).await;
             });
         }
         Effect::DismissKeysNotice => {
@@ -1350,6 +1359,12 @@ async fn keys_notice_owed(store: &Store) -> bool {
 async fn remembered_mode(store: &Store) -> Mode {
     let value = store.state(COLOR_MODE).await.ok().flatten();
     value.map_or_else(Mode::default, |value| Mode::parse(&value))
+}
+
+/// The set of colours the user last chose, or Vikunja's blue.
+async fn remembered_colors(store: &Store) -> ColorSet {
+    let value = store.state(COLOR_SET).await.ok().flatten();
+    value.map_or_else(ColorSet::default, |value| ColorSet::parse(&value))
 }
 
 /// The release that moved the keys. Pinned rather than read from `CARGO_PKG_VERSION`,
@@ -2482,6 +2497,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(remembered_mode(&store).await, Mode::Light);
+
+        assert_eq!(remembered_colors(&store).await, ColorSet::Blue);
+        store
+            .set_state(COLOR_SET, ColorSet::Green.as_str())
+            .await
+            .unwrap();
+        assert_eq!(remembered_colors(&store).await, ColorSet::Green);
     }
 
     /// The key-change notice is for upgraders only, and `d` turns it off for good.

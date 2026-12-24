@@ -29,7 +29,7 @@ use crate::overlay::{land, Landed};
 use crate::query::{Scope, TASK_LIMIT};
 use crate::rows;
 use crate::sidebar::{self, SidebarTarget};
-use crate::theme::Mode;
+use crate::theme::{ColorSet, Mode};
 use crate::urls;
 
 /// Apply a message.
@@ -656,7 +656,7 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
     // over two screens of tasks for every one it showed.
     let page = rows::fit(
         &model.data.tasks,
-        &rows::measure(model.layout(), model.frames().list_text().width),
+        &rows::measure(model.layout(), model.frames().list_text_width()),
         row_context(model),
         model.list.offset,
         body_height(model),
@@ -750,6 +750,7 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
             reload_tasks(model)
         }
         Action::NextMode => next_mode(model),
+        Action::NextColors => next_colors(model),
         Action::NextLayout => switch_layout(model, 1),
         Action::PreviousLayout => switch_layout(model, -1),
         Action::Search => {
@@ -1136,6 +1137,21 @@ fn next_mode(model: &mut Model) -> Vec<Effect> {
         Mode::Dark => "Dark mode",
     }));
     vec![Effect::RememberMode(mode)]
+}
+
+fn next_colors(model: &mut Model) -> Vec<Effect> {
+    if !model.theme.has_colour() {
+        model.toast(Toast::info("No color sets: this terminal has no color"));
+        return Vec::new();
+    }
+    let colors = model.theme.colors().next();
+    model.theme = model.theme.with_colors(colors);
+    model.toast(Toast::info(match colors {
+        ColorSet::Blue => "Vikunja blue",
+        ColorSet::Green => "Soft green",
+        ColorSet::Calm => "Calm blue",
+    }));
+    vec![Effect::RememberColors(colors)]
 }
 
 fn quit(model: &mut Model) -> Vec<Effect> {
@@ -3270,7 +3286,7 @@ fn keep_sidebar_visible(model: &mut Model) {
     let rows = sidebar::rows(&model.data.projects, &model.data.counts, &model.sidebar);
     // One line per row, unlike the task list, where a row wraps to as many as three and
     // the offset has to be measured rather than counted.
-    let height = usize::from(area.height).max(1);
+    let height = usize::from(geometry::inside(area).height).max(1);
     if let Some(index) = rows
         .iter()
         .position(|row| row.target() == Some(model.sidebar.selected))
@@ -3303,7 +3319,7 @@ fn keep_selection_visible(model: &mut Model) {
     // that had decided it was already showing everything.
     let first = rows::first_visible(
         &model.data.tasks,
-        &rows::measure(model.layout(), model.frames().list_text().width),
+        &rows::measure(model.layout(), model.frames().list_text_width()),
         row_context(model),
         index,
         body_height(model),
@@ -3313,20 +3329,17 @@ fn keep_selection_visible(model: &mut Model) {
     }
 }
 
-/// The lines available to task rows, once the column headings have taken theirs.
+/// The lines available to task rows and the date headings among them.
 fn body_height(model: &Model) -> u16 {
-    model
-        .frames()
-        .list
-        .height
-        .saturating_sub(geometry::LIST_HEADING_HEIGHT)
+    model.frames().list_body().height
 }
 
-/// What the renderer would measure rows with.
-fn row_context(model: &Model) -> rows::RowContext<'_> {
+/// What rows are measured with here and drawn with in `view`.
+pub(crate) fn row_context(model: &Model) -> rows::RowContext<'_> {
     rows::RowContext {
         projects: &model.data.projects,
         theme: model.theme,
         now: &model.now,
+        groups: model.groups(),
     }
 }

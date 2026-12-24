@@ -1,40 +1,40 @@
-tui-do  Work › List  Table (soon)  Kanban (soon)                                                        ⟳ synced 2m ago
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  All tasks          4 │ Title                   Project    Labels   Due        │ Fix the token refresh that drops the
-  Due soon           2 │ !!!!! Fix the token re… Work        urgent  2 days ago │ cookie
-  Favorites          2 │ !!! Ship the release    Work                Tomorrow   │ ──────────────────────────────────────
-Projects               │ Renew the passport      Home        backen… Sep 23     │ Project  Work
-▾ Home               1 │ A task with no date at… Work                —          │ ID       WORK-42
-    Errands            │                                                        │ Due      2 days ago
-  Work               3 │                                                        │ Priority P5
-                       │                                                        │ Labels    urgent  backend
-                       │                                                        │
-                       │                                                        │ The refresh call needs the cookie set
-                       │      ┌Go to label  —  C-e edits─────────────────────────────────┐/login.
-                       │      │>                                                         │
-                       │      │ urgent                                                   │
-                       │      │                                                          │
-                       │      │                                                          │
-                       │      ┌Edit label  —  Tab moves, Enter saves, Esc cancels────────┐
-                       │      │ Title    urgent                                          │
-                       │      │ Colour   e05454   urgent                                 │
-                       │      │ a name or six hex digits, or empty to let tui-do pick    │
-                       │      │ red orange yellow green blue purple pink grey            │
-                       │      └──────────────────────────────────────────────────────────┘
-                       │      │                                                          │
-                       │      │                                                          │
-                       │      │                                                          │
-                       │      │                                                          │
-                       │      └──────────────────────────────────────────────────────────┘
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-4 tasks                                                                                   ?:help  /:search  g:go  q:quit
+ tui-do                                                                   ! 1 overdue   ○ 1 this week   ✓ synced 2m ago
+╭ Lists ───────────────╮┏ Work · 4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ by due date ┓╭ Work · WORK-42 ──────────────────────╮
+│  All tasks         4 │┃ Pri Title                   Project              Due ┃│ Fix the token refresh that drops the │
+│  Due soon          2 │┃▌ Overdue 1                                           ┃│ cookie                               │
+│  Favorites         2 │┃ P5  Fix the token refresh … Work          2 days ago ┃│                                      │
+│ Projects             │┃▌ This week 1                                         ┃│ Project  Work                        │
+│▾ Home              1 │┃ P3  Ship the release        Work            Tomorrow ┃│ Due      2 days ago                  │
+│    Errands           │┃▌ Later 1                                             ┃│ Priority P5 · DO NOW                 │
+│  Work              3 │┃     Renew the passport      Home              Sep 23 ┃│ Labels   ● urgent ● backend          │
+│                      │┃▌ No date 1                                           ┃│                                      │
+│                      │┃     A task with no date at… Work                   — ┃│ The refresh call needs the cookie    │
+│                      │┃                                                      ┃│ set by POST /login.                  │
+│                      │┃     ┏ Go to label ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                             │
+│                      │┃     ┃>                                                         ┃                             │
+│                      │┃     ┃ urgent                                                   ┃                             │
+│                      │┃     ┃                                                          ┃                             │
+│                      │┃     ┃                                                          ┃                             │
+│                      │┃     ┏ Edit label ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                             │
+│                      │┃     ┃ Title    urgent                                          ┃                             │
+│                      │┃     ┃ Color    e05454                    ● urgent              ┃                             │
+│                      │┃     ┃ a name or six hex digits, or empty to let tui-do pick    ┃                             │
+│                      │┃     ┃ red orange yellow green blue purple pink grey            ┃                             │
+│                      │┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                             │
+│                      │┃     ┃                                                          ┃                             │
+│                      │┃     ┃                                                          ┃                             │
+│                      │┃     ┃                                                          ┃                             │
+│                      │┃     ┃                                                          ┃                             │
+│                      │┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                             │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+╰──────────────────────╯┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛╰──────────────────────────────────────╯
+ LABEL  Tab next  Enter save  Esc cancel

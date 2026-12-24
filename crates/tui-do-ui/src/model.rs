@@ -8,10 +8,11 @@
 use tui_do_core::config::columns::ColumnLayout;
 use tui_do_core::config::{Config, QuickAction, ViewConfig};
 use tui_do_core::models::{Label, Project, ProjectId, Task, TaskId, User};
-use tui_do_core::store::{Mutation, ProjectCounts};
+use tui_do_core::store::{Mutation, ProjectCounts, TaskSort};
 use tui_do_core::ZonedTime;
 
 use crate::geometry::{self, Frames};
+use crate::groups::DueGroups;
 use crate::keymap::{Context, Key};
 use crate::modal::Modal;
 use crate::overlay::Overlay;
@@ -434,6 +435,16 @@ impl Model {
             self.panes.sidebar_wanted(width),
             self.preview_wanted(),
         )
+    }
+
+    /// How the list is divided under due-date headings, when it is.
+    ///
+    /// Only when it is sorted soonest first, which is what makes each group one stretch of
+    /// the list, and only where there is room for a heading and the row under it.
+    #[must_use]
+    pub fn groups(&self) -> Option<DueGroups> {
+        let by_date = self.query.scope == Scope::DueSoon || self.query.sort == TaskSort::default();
+        (by_date && self.frames().list_body().height >= 3).then(|| DueGroups::new(&self.now))
     }
 
     /// Whether the preview pane is wanted *and* has something to show.

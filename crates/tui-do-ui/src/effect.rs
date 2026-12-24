@@ -54,6 +54,9 @@ pub enum Effect {
     /// Remember light mode, dark mode or neither for the next launch.
     RememberMode(crate::theme::Mode),
 
+    /// Remember the set of colours for the next launch.
+    RememberColors(crate::theme::ColorSet),
+
     /// Remember not to show the key-change notice at startup again.
     DismissKeysNotice,
 

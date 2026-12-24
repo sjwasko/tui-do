@@ -311,7 +311,7 @@ impl PickerKind {
             // The only place the picker's `C-e` is ever advertised: it is a modal-local
             // key, so the help modal -- which is rendered from `KEYMAP` -- cannot know
             // about it, and a picker has no footer to put it in.
-            Self::Label => "Go to label  —  C-e edits",
+            Self::Label => "Go to label",
             Self::Command => "Run a command",
             Self::MoveProject => "Move to project",
             Self::Url => "Open which link?",
@@ -980,7 +980,16 @@ impl ModalView for EditState {
     }
 
     fn title(&self) -> String {
-        "Edit task  —  Ctrl-S saves, Esc cancels, Tab moves, Ctrl-E editor".to_string()
+        "Edit task".to_string()
+    }
+
+    fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        &[
+            ("Ctrl-S", "save"),
+            ("Esc", "cancel"),
+            ("Tab", "next"),
+            ("Ctrl-E", "editor"),
+        ]
     }
 }
 
@@ -1110,7 +1119,11 @@ impl ModalView for PriorityState {
     }
 
     fn title(&self) -> String {
-        "Set priority  —  0 to 5".to_string()
+        "Set priority".to_string()
+    }
+
+    fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        &[("0-5", "choose"), ("Enter", "set"), ("Esc", "cancel")]
     }
 }
 
@@ -1224,6 +1237,10 @@ impl ModalView for CommentsState {
 
     fn title(&self) -> String {
         format!("Comments — {}", self.title)
+    }
+
+    fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        &[("Enter", "send"), ("↑↓", "scroll"), ("Esc", "close")]
     }
 }
 
@@ -1515,7 +1532,11 @@ impl ModalView for LabelsState {
     }
 
     fn title(&self) -> String {
-        "Labels  —  Space toggles, Enter applies, Esc cancels".to_string()
+        "Labels".to_string()
+    }
+
+    fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        &[("Space", "toggle"), ("Enter", "apply"), ("Esc", "cancel")]
     }
 }
 
@@ -1534,7 +1555,7 @@ impl LabelField {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Title => "Title",
-            Self::Colour => "Colour",
+            Self::Colour => "Color",
         }
     }
 
@@ -1707,7 +1728,11 @@ impl ModalView for LabelEditState {
     }
 
     fn title(&self) -> String {
-        "Edit label  —  Tab moves, Enter saves, Esc cancels".to_string()
+        "Edit label".to_string()
+    }
+
+    fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        &[("Tab", "next"), ("Enter", "save"), ("Esc", "cancel")]
     }
 }
 
@@ -1882,6 +1907,10 @@ impl ModalView for ConfirmLabelsState {
         };
         format!("{noun}  —  y creates, n leaves {them} off")
     }
+
+    fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        &[("y", "create"), ("n", "leave off"), ("Esc", "cancel")]
+    }
 }
 
 /// The configured quick actions, waiting for one of their keys.
@@ -1991,6 +2020,11 @@ pub trait ModalView {
 
     /// The title drawn in the border.
     fn title(&self) -> String;
+
+    /// The keys that work here, for the footer: the key, then what it does.
+    fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        &[("Esc", "close")]
+    }
 }
 
 impl ModalView for HelpState {
@@ -2015,6 +2049,10 @@ impl ModalView for HelpState {
 
     fn title(&self) -> String {
         "Keys".to_string()
+    }
+
+    fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        &[("j/k", "scroll"), ("Esc", "close")]
     }
 }
 
@@ -2078,9 +2116,7 @@ impl ModalView for PickerState {
             // over a label: there is nothing behind a project or a command for this form
             // to edit, and `Pick` is what says which is which.
             //
-            // Modal-local like the label form's, and advertised the same way -- in the
-            // title, because a picker has no footer and this one is worth naming whether
-            // or not anything is highlighted.
+            // Modal-local like the label form's, and named in the footer.
             KeyCode::Char('e') if key.mods.contains(KeyModifiers::CONTROL) => {
                 match self.current().map(|candidate| &candidate.pick) {
                     Some(Pick::Label(id)) => Outcome::Update(Submission::EditLabel(*id)),
@@ -2113,6 +2149,14 @@ impl ModalView for PickerState {
 
     fn title(&self) -> String {
         self.kind.title().to_string()
+    }
+
+    fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        if self.kind == PickerKind::Label {
+            &[("Enter", "choose"), ("Esc", "cancel"), ("Ctrl-E", "edit")]
+        } else {
+            &[("Enter", "choose"), ("Esc", "cancel")]
+        }
     }
 }
 
@@ -2197,6 +2241,46 @@ impl Modal {
             Self::ConfirmLabels(state) => state.title(),
             Self::QuickActions(state) => state.title(),
             Self::KeysChanged(state) => state.title(),
+        }
+    }
+
+    /// The keys that work in this modal, for the footer.
+    #[must_use]
+    pub fn keys(&self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Edit(state) => state.keys(),
+            Self::Help(state) => state.keys(),
+            Self::Search(state) => state.keys(),
+            Self::Add(state) => state.keys(),
+            Self::Picker(state) => state.keys(),
+            Self::Priority(state) => state.keys(),
+            Self::Due(state) => state.keys(),
+            Self::Labels(state) => state.keys(),
+            Self::Comments(state) => state.keys(),
+            Self::LabelEdit(state) => state.keys(),
+            Self::ConfirmLabels(state) => state.keys(),
+            Self::QuickActions(state) => state.keys(),
+            Self::KeysChanged(state) => state.keys(),
+        }
+    }
+
+    /// What the footer calls being in this modal.
+    #[must_use]
+    pub const fn chip(&self) -> &'static str {
+        match self {
+            Self::Edit(_) => "EDIT",
+            Self::Help(_) => "HELP",
+            Self::Search(_) => "SEARCH",
+            Self::Add(_) => "ADD",
+            Self::Picker(_) => "PICK",
+            Self::Priority(_) => "PRIORITY",
+            Self::Due(_) => "DUE",
+            Self::Labels(_) => "LABELS",
+            Self::Comments(_) => "COMMENTS",
+            Self::LabelEdit(_) => "LABEL",
+            Self::ConfirmLabels(_) => "CONFIRM",
+            Self::QuickActions(_) => "QUICK",
+            Self::KeysChanged(_) => "NEWS",
         }
     }
 }
