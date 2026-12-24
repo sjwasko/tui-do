@@ -157,6 +157,13 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             }
             update(model, Msg::StoreFailed(message))
         }
+        Msg::Composed { title, description } => {
+            if let Some(Modal::Edit(form)) = model.modals.last_mut() {
+                form.title = crate::modal::TextInput::new(title);
+                form.description = crate::modal::TextInput::multiline(description);
+            }
+            Vec::new()
+        }
         Msg::EffectFailed(message) => {
             model.toast(Toast::error(message));
             Vec::new()
@@ -457,13 +464,6 @@ fn on_sync(model: &mut Model, event: SyncEvent) -> Vec<Effect> {
             )));
             Vec::new()
         }
-        SyncEvent::Rejected {
-            subject,
-            kind,
-            message,
-        } => on_rejected(model, subject, &kind, &message),
-        SyncEvent::Adopted {
-            provisional,
         SyncEvent::Vanished { titles } => {
             // Otherwise the rows are simply not there after the reload, which looks like
             // tui-do lost them.
@@ -477,6 +477,13 @@ fn on_sync(model: &mut Model, event: SyncEvent) -> Vec<Effect> {
             }
             Vec::new()
         }
+        SyncEvent::Rejected {
+            subject,
+            kind,
+            message,
+        } => on_rejected(model, subject, &kind, &message),
+        SyncEvent::Adopted {
+            provisional,
             assigned,
         } => adopt(model, provisional, assigned),
         SyncEvent::Pushed(report) => {
@@ -610,6 +617,9 @@ fn on_submit(model: &mut Model, submission: Submission) -> Vec<Effect> {
         }
         Submission::Add(text) => add_task(model, &text, Unknown::Ask),
         Submission::Edited(draft) => apply_edit(model, *draft, Unknown::Ask),
+        Submission::Compose { title, description } => {
+            vec![Effect::OpenEditor { title, description }]
+        }
         Submission::Priority { task, value } => set_priority(model, task, value),
         Submission::Due { task, due } => set_due(model, task, &due),
         Submission::Comment { task, text } => add_comment(model, task, &text),
@@ -2243,16 +2253,6 @@ fn apply_edit(model: &mut Model, draft: EditDraft, unknown: Unknown) -> Vec<Effe
     effects
 }
 
-/// What an unknown `*label` means at this point in the flow.
-///
-/// The same submission is run twice — once when it arrives, and again when the question
-/// it raised has been answered — and the difference between the two runs is only this.
-/// A second code path that built the write without asking would be a second chance to
-/// build it differently from the first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unknown {
-    /// Stop and ask whether to create it. What a submission does when it first arrives.
-    Ask,
 /// What a date field asks for, `parsed` being what it reads as: `None` to leave the date
 /// alone, `Some(None)` to clear it. An error is why the date was kept.
 fn retyped(
@@ -2278,6 +2278,16 @@ fn retyped(
     }
 }
 
+/// What an unknown `*label` means at this point in the flow.
+///
+/// The same submission is run twice — once when it arrives, and again when the question
+/// it raised has been answered — and the difference between the two runs is only this.
+/// A second code path that built the write without asking would be a second chance to
+/// build it differently from the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unknown {
+    /// Stop and ask whether to create it. What a submission does when it first arrives.
+    Ask,
     /// Leave it off and say so in the toast. What resuming does, so a question that has
     /// been answered is never asked twice — including when the answer was yes and the
     /// create was then rejected, which is the loop this exists to close.

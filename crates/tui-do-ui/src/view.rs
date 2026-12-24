@@ -871,10 +871,6 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
     };
     let area = centered(frame.area(), width, height);
     let truncated = help.is_some_and(|layout| area.height < layout.height);
-    let title = if truncated {
-        // On a terminal too short to hold it, the title says so rather than leaving the
-        // reader to guess that the list continues.
-        format!("{name} — j/k scrolls")
     // The help names the build too, for a terminal whose header has no room to.
     let name = match modal {
         Modal::Help(_) if !model.version.is_empty() => {
@@ -882,8 +878,12 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
         }
         _ => modal.title(),
     };
+    let title = if truncated {
+        // On a terminal too short to hold it, the title says so rather than leaving the
+        // reader to guess that the list continues.
+        format!("{name} — j/k scrolls")
     } else {
-        modal.title()
+        name
     };
     let block = Block::bordered().border_style(theme.accent()).title(title);
     let inner = block.inner(area);

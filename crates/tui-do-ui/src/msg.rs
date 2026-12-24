@@ -101,6 +101,14 @@ pub enum Msg {
     /// with no handler for it, say -- and nothing about the interface is wrong afterwards.
     EffectFailed(String),
 
+    /// The user's editor closed, and the file held this.
+    Composed {
+        /// The first line.
+        title: String,
+        /// Everything below it.
+        description: String,
+    },
+
     /// The sync engine reported something.
     Sync(SyncEvent),
 }

@@ -6175,3 +6175,91 @@ fn undoing_a_delete_does_not_promise_the_comments_back() {
     };
     assert!(task.comments.is_empty());
 }
+
+/// Open the edit form, replace what `field` holds with `text`, save, and answer with the
+/// task as the write would leave it.
+fn edit_field(model: &mut Model, field: tui_do_ui::modal::EditField, text: &str) -> Option<Task> {
+    let state = open_edit(model);
+    state.focus = field;
+    state.handle(Key::ctrl('u'));
+    type_into(state, text);
+    save(model).into_iter().find_map(|effect| match effect {
+        Effect::Apply {
+            mutation: Mutation::UpdateTask { after, .. },
+            ..
+        } => Some(*after),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_edit_form_sets_and_clears_a_start_date() {
+    use tui_do_ui::modal::EditField;
+    let mut model = loaded();
+    let set = edit_field(&mut model, EditField::Start, "2027-03-10").expect("a write");
+    let start = set.start_date.get().expect("a start date");
+    let local = start.to_zoned_datetime(model.now.time_zone().clone());
+    assert_eq!(local.strftime("%F %H:%M").to_string(), "2027-03-10 00:00");
+    assert_eq!(set.due_date.get(), None, "and only the start date");
+
+    // Another field saved over it leaves it exactly as it was.
+    let kept = edit_field(&mut model, EditField::Title, "renamed").expect("a write");
+    assert_eq!(kept.start_date.get(), Some(start));
+
+    let refused = edit_field(&mut model, EditField::Start, "soonish");
+    assert_eq!(refused, None);
+    let toast = model.status.toast.clone().expect("it says why");
+    assert!(toast.text.contains("soonish"), "{toast:?}");
+
+    let cleared = edit_field(&mut model, EditField::Start, "").expect("a write");
+    assert_eq!(cleared.start_date.get(), None);
+}
+
+#[test]
+fn ctrl_e_hands_the_form_to_the_editor_and_takes_back_what_it_saved() {
+    let mut model = loaded();
+    let state = open_edit(&mut model);
+    let was = state.title.value().to_string();
+    state.focus = tui_do_ui::modal::EditField::Priority;
+    let ctrl_e = Msg::Key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+    assert_eq!(
+        update(&mut model, ctrl_e),
+        vec![Effect::OpenEditor {
+            title: was,
+            description: String::new()
+        }]
+    );
+    let composed = Msg::Composed {
+        title: "from vim".to_string(),
+        description: "one\ntwo".to_string(),
+    };
+    assert!(
+        update(&mut model, composed).is_empty(),
+        "nothing is saved until Ctrl-S"
+    );
+    let Some(Modal::Edit(state)) = model.modals.last() else {
+        panic!("the form closed");
+    };
+    assert_eq!(state.title.value(), "from vim");
+    assert_eq!(state.description.value(), "one\ntwo");
+}
+
+#[test]
+fn a_task_deleted_elsewhere_is_named() {
+    let mut model = loaded();
+    for (titles, said) in [
+        (vec!["a"], "\"a\" was deleted elsewhere"),
+        (
+            vec!["a", "b"],
+            "\"a\" and 1 more task were deleted elsewhere",
+        ),
+        (
+            vec!["a", "b", "c"],
+            "\"a\" and 2 more tasks were deleted elsewhere",
+        ),
+    ] {
+        let titles = titles.into_iter().map(String::from).collect();
+        update(&mut model, Msg::Sync(SyncEvent::Vanished { titles }));
+        assert_eq!(model.status.toast.clone().unwrap().text, said);
+    }
+}

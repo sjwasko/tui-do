@@ -54,24 +54,9 @@ impl TerminalGuard {
     /// Whatever the terminal reports when raw mode or the alternate screen is refused.
     pub fn take() -> anyhow::Result<Self> {
         install_hook();
-        enable_raw_mode().context("could not put the terminal into raw mode")?;
-        RAW.store(true, Ordering::SeqCst);
-        ALTERNATE.store(true, Ordering::SeqCst);
         given_back_on_error(|| {
-            let mut out = io::stdout();
-            // A blinking block, not the terminal's default. tui-do shows a cursor only
-            // where text is being typed, and in the edit form the focused field is already
-            // underlined -- an underline caret would be camouflaged by it, and a thin bar
-            // was what the form had in effect before, which is to say nothing findable.
-            execute!(
-                out,
-                EnterAlternateScreen,
-                cursor::Hide,
-                cursor::SetCursorStyle::BlinkingBlock
-            )
-            .context("could not switch to the alternate screen")?;
-
-            let terminal = Terminal::new(CrosstermBackend::new(out))
+            enter()?;
+            let terminal = Terminal::new(CrosstermBackend::new(io::stdout()))
                 .context("could not initialise the terminal backend")?;
             Ok(Self { terminal })
         })
@@ -103,11 +88,6 @@ impl TerminalGuard {
             Ok(Self { terminal })
         })
     }
-
-    /// The size of the terminal, if it will say.
-    pub fn size(&self) -> Option<(u16, u16)> {
-        self.terminal.size().ok().map(|s| (s.width, s.height))
-    }
 }
 
 impl<B: Backend> TerminalGuard<B> {
@@ -131,6 +111,29 @@ impl<B: Backend> TerminalGuard<B> {
     #[cfg(test)]
     pub fn backend(&self) -> &B {
         self.terminal.backend()
+    }
+
+    /// Give the terminal to another program for a while. Answers `false`, having done
+    /// nothing, when it is no longer ours to lend.
+    pub fn lend(&mut self) -> bool {
+        restore_to(&mut io::stdout())
+    }
+
+    /// Take the terminal back after [`Self::lend`], and forget what was drawn on it, so
+    /// the next frame is drawn in full.
+    ///
+    /// # Errors
+    /// As [`Self::take`].
+    pub fn take_back(&mut self) -> anyhow::Result<()> {
+        enter()?;
+        self.terminal
+            .clear()
+            .map_err(|error| anyhow::anyhow!("could not clear the terminal: {error}"))
+    }
+
+    /// The size of the terminal, if it will say.
+    pub fn size(&self) -> Option<(u16, u16)> {
+        self.terminal.size().ok().map(|s| (s.width, s.height))
     }
 
     /// Draw a frame, unless the terminal has already been given back.
@@ -221,6 +224,24 @@ fn given_back_on_error<T>(rest: impl FnOnce() -> anyhow::Result<T>) -> anyhow::R
         restore();
     }
     taken
+}
+
+/// Raw mode and the alternate screen, marked as ours to give back.
+fn enter() -> anyhow::Result<()> {
+    enable_raw_mode().context("could not put the terminal into raw mode")?;
+    RAW.store(true, Ordering::SeqCst);
+    ALTERNATE.store(true, Ordering::SeqCst);
+    // A blinking block, not the terminal's default. tui-do shows a cursor only where text
+    // is being typed, and in the edit form the focused field is already underlined -- an
+    // underline caret would be camouflaged by it, and a thin bar was what the form had in
+    // effect before, which is to say nothing findable.
+    execute!(
+        io::stdout(),
+        EnterAlternateScreen,
+        cursor::Hide,
+        cursor::SetCursorStyle::BlinkingBlock
+    )
+    .context("could not switch to the alternate screen")
 }
 
 /// Whether the terminal is still ours to draw on.
