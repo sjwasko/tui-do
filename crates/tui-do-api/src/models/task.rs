@@ -311,7 +311,7 @@ impl Task {
     ///
     /// Completed tasks are never overdue, and a task with no due date cannot be.
     #[must_use]
-    pub fn is_overdue(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+    pub fn is_overdue(&self, now: jiff::Timestamp) -> bool {
         !self.done && self.due_date.get().is_some_and(|due| due < now)
     }
 
@@ -592,11 +592,10 @@ pub struct Bucket {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use chrono::{TimeZone, Utc};
 
-    fn at(y: i32, m: u32, d: u32) -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(y, m, d, 12, 0, 0)
-            .single()
+    fn at(y: i16, m: i8, d: i8) -> jiff::Timestamp {
+        jiff::tz::TimeZone::UTC
+            .to_timestamp(jiff::civil::datetime(y, m, d, 12, 0, 0, 0))
             .expect("valid test timestamp")
     }
 

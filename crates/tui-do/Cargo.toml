@@ -31,16 +31,13 @@ crossterm.workspace = true
 base64.workspace = true
 url.workspace = true
 ratatui.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 dirs.workspace = true
 
 [dev-dependencies]
-# Real zone rules, to test that `tui-do add` echoes a date across a daylight-saving change
-# on the day the parser resolved it to. Tests only, as in tui-do-core.
-chrono-tz.workspace = true
 # To set a scratch store's schema version back, for the dry run's no-migration test.
 rusqlite.workspace = true
 # A server that refuses, for `tui-do add`'s report of a rejected create (BUG-35).

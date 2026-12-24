@@ -5,7 +5,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use chrono::{TimeZone, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tui_do_core::config::columns::ColumnLayout;
 use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskId, User, UserId};
@@ -20,13 +19,18 @@ use tui_do_ui::sidebar::SidebarTarget;
 use tui_do_ui::update::{reload_everything, update};
 use tui_do_ui::{Effect, Model, Msg};
 
-fn now() -> chrono::DateTime<chrono::Utc> {
-    Utc.with_ymd_and_hms(2026, 8, 24, 12, 0, 0).unwrap()
+fn now() -> jiff::Timestamp {
+    "2026-08-24T12:00:00Z".parse::<jiff::Timestamp>().unwrap()
+}
+
+/// The calendar day of an instant in UTC, which is the zone `here` reads the clock in.
+fn utc_day(at: jiff::Timestamp) -> jiff::civil::Date {
+    at.to_zoned_datetime(jiff::tz::TimeZone::UTC).date()
 }
 
 /// The same instant, carrying an offset, which is what the model holds.
 fn here() -> tui_do_core::ZonedTime {
-    tui_do_core::zone::pinned(now().fixed_offset())
+    now().to_zoned_datetime(jiff::tz::TimeZone::UTC)
 }
 
 fn task(id: i64, title: &str) -> Task {
@@ -3359,7 +3363,7 @@ fn setting_the_priority_it_already_has_queues_nothing() {
 fn the_due_prompt_opens_on_what_the_task_already_says() {
     let mut model = loaded();
     let mut first = task(1, "first");
-    first.due_date = Some(Utc.with_ymd_and_hms(2026, 12, 24, 9, 0, 0).unwrap()).into();
+    first.due_date = Some("2026-12-24T09:00:00Z".parse::<jiff::Timestamp>().unwrap()).into();
     answer(&mut model, vec![first]);
 
     press(&mut model, 'd');
@@ -3385,7 +3389,7 @@ fn a_due_date_goes_through_the_quick_add_parser_not_a_date_format() {
         .due_date
         .get()
         .expect("a date was understood");
-    assert_eq!(due.date_naive(), now().date_naive().succ_opt().unwrap());
+    assert_eq!(utc_day(due), utc_day(now()).tomorrow().unwrap());
     assert!(applied(&effects).is_some());
 }
 
@@ -3393,7 +3397,7 @@ fn a_due_date_goes_through_the_quick_add_parser_not_a_date_format() {
 fn an_empty_due_field_clears_the_date_rather_than_cancelling() {
     let mut model = loaded();
     let mut first = task(1, "first");
-    first.due_date = Some(Utc.with_ymd_and_hms(2026, 12, 24, 9, 0, 0).unwrap()).into();
+    first.due_date = Some("2026-12-24T09:00:00Z".parse::<jiff::Timestamp>().unwrap()).into();
     answer(&mut model, vec![first]);
 
     press(&mut model, 'd');
@@ -3678,7 +3682,7 @@ fn the_label_form_can_take_off_a_label_the_labels_table_has_not_caught_up_with()
 fn ctrl_u_clears_a_prefilled_field_rather_than_making_the_user_backspace_it() {
     let mut model = loaded();
     let mut first = task(1, "first");
-    first.due_date = Some(Utc.with_ymd_and_hms(2026, 12, 24, 9, 0, 0).unwrap()).into();
+    first.due_date = Some("2026-12-24T09:00:00Z".parse::<jiff::Timestamp>().unwrap()).into();
     answer(&mut model, vec![first]);
 
     press(&mut model, 'd');
@@ -3697,7 +3701,7 @@ fn ctrl_u_clears_a_prefilled_field_rather_than_making_the_user_backspace_it() {
     }
     press_code(&mut model, KeyCode::Enter);
     let due = model.selected_task().unwrap().due_date.get().unwrap();
-    assert_eq!(due.date_naive(), now().date_naive().succ_opt().unwrap());
+    assert_eq!(utc_day(due), utc_day(now()).tomorrow().unwrap());
 }
 
 #[test]
@@ -3747,7 +3751,7 @@ fn a_date_written_any_of_the_ways_people_write_them_reaches_the_task() {
             .due_date
             .get()
             .unwrap_or_else(|| panic!("{typed:?} was not understood"));
-        assert_eq!(due.date_naive().to_string(), expected, "{typed:?}");
+        assert_eq!(utc_day(due).to_string(), expected, "{typed:?}");
     }
 }
 
@@ -3879,7 +3883,7 @@ fn a_due_date_in_the_past_is_allowed_but_said_loudly() {
 
     assert!(applied(&effects).is_some(), "the write still happens");
     let due = model.selected_task().unwrap().due_date.get().unwrap();
-    assert_eq!(due.date_naive().to_string(), "2024-08-27");
+    assert_eq!(utc_day(due).to_string(), "2024-08-27");
 
     let toast = model.status.toast.as_ref().expect("the user is told");
     assert_eq!(toast.level, tui_do_ui::model::Level::Warning);
@@ -3955,7 +3959,7 @@ fn saving_an_already_overdue_task_does_not_warn_about_a_date_it_did_not_move() {
     // fires when nothing happened is one the user learns to read past.
     let mut model = loaded();
     let mut first = task(1, "first");
-    first.due_date = Some(Utc.with_ymd_and_hms(2024, 8, 27, 9, 0, 0).unwrap()).into();
+    first.due_date = Some("2024-08-27T09:00:00Z".parse::<jiff::Timestamp>().unwrap()).into();
     answer(&mut model, vec![first]);
 
     let state = open_edit(&mut model);
@@ -5151,16 +5155,13 @@ fn a_query_admits_what_the_store_would_return_for_it() {
 
 /// BUG-30: a reader at -05:00 on 2026-11-08, the day the bug was found.
 fn in_new_york() -> tui_do_core::ZonedTime {
-    tui_do_core::zone::pinned(
-        chrono::FixedOffset::west_opt(5 * 3600)
-            .unwrap()
-            .with_ymd_and_hms(2026, 11, 8, 12, 0, 0)
-            .unwrap(),
-    )
+    "2026-11-08T12:00:00-05:00[-05:00]"
+        .parse::<jiff::ZonedDateTime>()
+        .unwrap()
 }
 
 /// A model at -05:00 whose first task is due at `due`.
-fn due_in_new_york(due: chrono::DateTime<Utc>) -> Model {
+fn due_in_new_york(due: jiff::Timestamp) -> Model {
     let mut model = loaded();
     model.now = in_new_york();
     let mut first = task(1, "first");
@@ -5201,7 +5202,7 @@ fn retype_due(model: &mut Model, typed: &str) -> (Task, Task) {
 fn a_title_only_save_keeps_the_due_date_to_the_instant() {
     // The user's task: due 10 March 2027 at 23:59 EST. Saving a new title stored
     // 2027-03-12T04:59Z, which is 11 March local -- a day lost per save.
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
 
     let (before, after) = retitle(&mut model, " renamed");
@@ -5212,7 +5213,7 @@ fn a_title_only_save_keeps_the_due_date_to_the_instant() {
 
 #[test]
 fn saving_twice_never_drifts_the_due_date() {
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
 
     let (_, once) = retitle(&mut model, " a");
@@ -5231,7 +5232,7 @@ fn saving_twice_never_drifts_the_due_date() {
 #[test]
 fn a_due_time_that_is_not_the_default_survives_a_title_only_save() {
     // 14:00 at -05:00. Re-reading the field reset this to 23:59 on every save.
-    let due = Utc.with_ymd_and_hms(2027, 3, 10, 19, 0, 0).unwrap();
+    let due = "2027-03-10T19:00:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
 
     let (_, after) = retitle(&mut model, "!");
@@ -5240,22 +5241,22 @@ fn a_due_time_that_is_not_the_default_survives_a_title_only_save() {
 
 #[test]
 fn an_edited_due_field_is_read_as_a_local_date() {
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
 
     let (_, after) = retype_due(&mut model, "2027-03-15");
     // 15 March 23:59 at -05:00.
     assert_eq!(
         after.due_date.get(),
-        Some(Utc.with_ymd_and_hms(2027, 3, 16, 4, 59, 0).unwrap())
+        Some("2027-03-16T04:59:00Z".parse::<jiff::Timestamp>().unwrap())
     );
 }
 
 #[test]
 fn the_due_prompt_refuses_a_date_the_server_cannot_store() {
     // The `d` half of the 2026-11-09 smoke finding quick add already refuses: 23:59 on
-    // 9999-12-31 in New York is the year 10000 in UTC, and the server keeps no due date.
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    // 9999-12-31 in New York is past the last year a date may be in, and the server keeps no due date.
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     for typed in ["9999-12-31", "0001-01-01"] {
         let mut model = due_in_new_york(due);
         press(&mut model, 'd');
@@ -5276,7 +5277,7 @@ fn the_due_prompt_refuses_a_date_the_server_cannot_store() {
 
 #[test]
 fn the_edit_form_keeps_the_due_date_when_the_new_one_cannot_be_stored() {
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
 
     let state = open_edit(&mut model);
@@ -5292,12 +5293,12 @@ fn the_edit_form_keeps_the_due_date_when_the_new_one_cannot_be_stored() {
     }
     assert_eq!(model.selected_task().unwrap().due_date.get(), Some(due));
     let toast = model.status.toast.as_ref().expect("the user is told");
-    assert!(toast.text.contains("year 10000"), "{}", toast.text);
+    assert!(toast.text.contains("year 9999"), "{}", toast.text);
 }
 
 #[test]
 fn an_emptied_due_field_still_clears_the_date() {
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
 
     let (_, after) = retype_due(&mut model, "");
@@ -5306,7 +5307,7 @@ fn an_emptied_due_field_still_clears_the_date() {
 
 #[test]
 fn enter_on_the_unchanged_due_prompt_queues_nothing() {
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
 
     press(&mut model, 'd');
@@ -5321,7 +5322,7 @@ fn enter_on_the_unchanged_due_prompt_queues_nothing() {
 
 #[test]
 fn a_date_typed_into_the_due_prompt_still_applies() {
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
 
     press(&mut model, 'd');
@@ -5336,14 +5337,14 @@ fn a_date_typed_into_the_due_prompt_still_applies() {
     let (_, after) = the_update(&effects);
     assert_eq!(
         after.due_date.get(),
-        Some(Utc.with_ymd_and_hms(2027, 3, 16, 4, 59, 0).unwrap())
+        Some("2027-03-16T04:59:00Z".parse::<jiff::Timestamp>().unwrap())
     );
 }
 
 #[test]
 fn the_edit_form_shows_the_due_date_on_the_users_own_day() {
     // 2027-03-11T04:59Z is 10 March at -05:00. The form showed `11/03/2027`.
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
     let state = open_edit(&mut model);
     assert_eq!(state.due.value(), "2027-03-10");
@@ -5351,7 +5352,7 @@ fn the_edit_form_shows_the_due_date_on_the_users_own_day() {
 
 #[test]
 fn the_due_prompt_shows_the_due_date_on_the_users_own_day() {
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
     press(&mut model, 'd');
     let Some(Modal::Due(state)) = model.modals.last() else {
@@ -5362,33 +5363,31 @@ fn the_due_prompt_shows_the_due_date_on_the_users_own_day() {
 
 #[test]
 fn a_due_time_that_is_not_the_default_is_shown_in_the_form() {
-    let due = Utc.with_ymd_and_hms(2027, 3, 10, 19, 0, 0).unwrap();
+    let due = "2027-03-10T19:00:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut model = due_in_new_york(due);
     let state = open_edit(&mut model);
     assert_eq!(state.due.value(), "2027-03-10 at 14:00");
 }
 
 /// `hour:minute` on `day` November 2026, at `hours` behind UTC.
-fn pinned_at(hours: i32, day: u32, hour: u32, minute: u32) -> tui_do_core::ZonedTime {
-    tui_do_core::zone::pinned(
-        chrono::FixedOffset::west_opt(hours * 3600)
-            .unwrap()
-            .with_ymd_and_hms(2026, 11, day, hour, minute, 0)
-            .unwrap(),
-    )
+fn pinned_at(hours: i8, day: i8, hour: i8, minute: i8) -> tui_do_core::ZonedTime {
+    jiff::civil::date(2026, 11, day)
+        .at(hour, minute, 0, 0)
+        .to_zoned_datetime(jiff::tz::offset(-hours).to_time_zone())
+        .unwrap()
 }
 
 #[test]
 fn a_tick_while_the_edit_form_is_open_leaves_the_due_date_alone() {
     // The prefill is text made from the clock at opening; the save must not re-read it
     // against a later clock. Across midnight, and across an offset change, both.
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     for later in [pinned_at(5, 9, 0, 10), pinned_at(4, 9, 1, 10)] {
         let mut model = due_in_new_york(due);
         model.now = pinned_at(5, 8, 23, 50);
         let state = open_edit(&mut model);
         type_into(state, " renamed");
-        update(&mut model, Msg::Tick(later));
+        update(&mut model, Msg::Tick(later.clone()));
         let (_, after) = the_update(&save(&mut model));
         assert_eq!(after.due_date.get(), Some(due), "after a tick to {later}");
     }
@@ -5396,12 +5395,12 @@ fn a_tick_while_the_edit_form_is_open_leaves_the_due_date_alone() {
 
 #[test]
 fn a_tick_while_the_due_prompt_is_open_leaves_the_due_date_alone() {
-    let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+    let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
     for later in [pinned_at(5, 9, 0, 10), pinned_at(4, 9, 1, 10)] {
         let mut model = due_in_new_york(due);
         model.now = pinned_at(5, 8, 23, 50);
         press(&mut model, 'd');
-        update(&mut model, Msg::Tick(later));
+        update(&mut model, Msg::Tick(later.clone()));
         let effects = press_code(&mut model, KeyCode::Enter);
         assert!(applied(&effects).is_none(), "after a tick to {later}");
         assert_eq!(model.selected_task().unwrap().due_date.get(), Some(due));
@@ -5813,7 +5812,7 @@ fn undoing_a_done_on_a_repeating_task_puts_its_due_date_back() {
     // equal on both sides, so the merge kept the server's moved date and sent a `done`
     // the server already held -- the undo changed nothing at all.
     let mut model = loaded();
-    let due = Utc.with_ymd_and_hms(2026, 8, 25, 9, 0, 0).unwrap();
+    let due = "2026-08-25T09:00:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut daily = task(1, "water the plants");
     daily.repeat_after = 86_400;
     daily.due_date = Some(due).into();
@@ -5835,7 +5834,7 @@ fn undoing_a_done_on_a_repeating_task_puts_its_due_date_back() {
 
     // What the server holds once the done has gone through.
     let mut server = daily;
-    server.due_date = Some(due + chrono::Duration::days(1)).into();
+    server.due_date = Some(due + jiff::SignedDuration::from_hours(24)).into();
     let merged = after.merge_onto(&before, server);
     assert_eq!(merged.task.due_date.get(), Some(due));
     assert!(!merged.task.done);
@@ -5847,7 +5846,7 @@ fn redoing_a_done_on_a_repeating_task_sends_its_own_dates() {
     // moved dates with `done: true`, and the server moved them on a second time -- a weekly
     // task ended two weeks ahead. A redo is pressing `t` again: the original dates, done.
     let mut model = loaded();
-    let due = Utc.with_ymd_and_hms(2026, 8, 25, 9, 0, 0).unwrap();
+    let due = "2026-08-25T09:00:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut weekly = task(1, "water the plants");
     weekly.repeat_after = 7 * 86_400;
     weekly.due_date = Some(due).into();
@@ -5877,7 +5876,7 @@ fn redoing_a_done_on_a_repeating_task_sends_its_own_dates() {
 #[test]
 fn undoing_a_done_on_a_task_that_does_not_repeat_leaves_its_dates_alone() {
     let mut model = loaded();
-    let due = Utc.with_ymd_and_hms(2026, 8, 25, 9, 0, 0).unwrap();
+    let due = "2026-08-25T09:00:00Z".parse::<jiff::Timestamp>().unwrap();
     let mut once = task(1, "file taxes");
     once.due_date = Some(due).into();
     answer(&mut model, vec![once, task(2, "second")]);

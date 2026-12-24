@@ -8,7 +8,6 @@
 
 use std::path::PathBuf;
 
-use chrono::{TimeZone, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
 use ratatui::style::Modifier;
@@ -23,17 +22,17 @@ use tui_do_ui::query::Scope;
 use tui_do_ui::update::{reload_everything, update};
 use tui_do_ui::{view, Model, Msg};
 
-fn now() -> chrono::DateTime<chrono::Utc> {
-    Utc.with_ymd_and_hms(2026, 8, 24, 12, 0, 0).unwrap()
+fn now() -> jiff::Timestamp {
+    "2026-08-24T12:00:00Z".parse::<jiff::Timestamp>().unwrap()
 }
 
 /// The same instant, carrying an offset, which is what the model holds.
 fn here() -> tui_do_core::ZonedTime {
-    tui_do_core::zone::pinned(now().fixed_offset())
+    now().to_zoned_datetime(jiff::tz::TimeZone::UTC)
 }
 
 fn at(days: i64) -> Timestamp {
-    Timestamp::from(Some(now() + chrono::Duration::days(days)))
+    Timestamp::from(Some(now() + jiff::SignedDuration::from_hours(24 * days)))
 }
 
 fn fixture(size: (u16, u16)) -> Model {
@@ -133,7 +132,7 @@ fn fixture(size: (u16, u16)) -> Model {
             favorites: TaskCount { open: 2, done: 0 },
         }),
     );
-    model.status.last_sync = Some(here() - chrono::Duration::minutes(2));
+    model.status.last_sync = Some(here() - jiff::SignedDuration::from_mins(2));
     model
 }
 

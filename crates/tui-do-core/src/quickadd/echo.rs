@@ -11,9 +11,7 @@
 //! Dates are written in the zone the line was parsed in, so a date across a
 //! daylight-saving change reads back on the day it was typed for (BUG-20).
 
-use std::fmt::Display;
-
-use chrono::{DateTime, TimeZone, Timelike, Utc};
+use jiff::tz::TimeZone;
 
 use super::{value_of, DateField, Parsed, Repeat, Unit};
 
@@ -36,32 +34,26 @@ impl DateField {
     ///
     /// [`default_time`]: DateField::default_time
     #[must_use]
-    pub fn describe<Tz: TimeZone>(self, at: DateTime<Utc>, zone: &Tz) -> String
-    where
-        Tz::Offset: Display,
-    {
+    pub fn describe(self, at: jiff::Timestamp, zone: &TimeZone) -> String {
         self.write(at, zone, Wording::Prose)
     }
 
     /// One date in either wording. The two differ only in the keyword and the day's
     /// format; the time rule is shared, so the summary and the canonical line can never
     /// disagree about whether a time was set.
-    fn write<Tz: TimeZone>(self, at: DateTime<Utc>, zone: &Tz, wording: Wording) -> String
-    where
-        Tz::Offset: Display,
-    {
+    fn write(self, at: jiff::Timestamp, zone: &TimeZone, wording: Wording) -> String {
         let (word, day) = match (wording, self) {
             (Wording::Prose, Self::Due) => ("due", "%a %-d %b %Y"),
             (Wording::Prose, Self::Start) => ("starts", "%a %-d %b %Y"),
             (Wording::Line, Self::Due) => ("due", "%Y-%m-%d"),
             (Wording::Line, Self::Start) => ("start", "%Y-%m-%d"),
         };
-        let local = at.with_timezone(zone);
-        let day = local.format(day);
+        let local = at.to_zoned_datetime(zone.clone());
+        let day = local.strftime(day);
         if (local.hour(), local.minute()) == self.default_time() {
             format!("{word} {day}")
         } else {
-            format!("{word} {day} at {}", local.format("%H:%M"))
+            format!("{word} {day} at {}", local.strftime("%H:%M"))
         }
     }
 }
@@ -95,10 +87,7 @@ impl Parsed {
     /// was handed to [`parse`](super::parse). Names are as typed; whether they match a
     /// project or label in the store is the caller's question, since this reads no store.
     #[must_use]
-    pub fn summary<Tz: TimeZone>(&self, zone: &Tz) -> String
-    where
-        Tz::Offset: Display,
-    {
+    pub fn summary(&self, zone: &TimeZone) -> String {
         let mut parts = Vec::new();
         if !self.title.is_empty() {
             parts.push(format!("title \"{}\"", self.title));
@@ -130,10 +119,7 @@ impl Parsed {
     /// `zone` must be the zone the line was parsed in. Use [`Parsed::same_fields`] to
     /// check a re-parse, if a caller wants to be sure before recommending it.
     #[must_use]
-    pub fn canonical<Tz: TimeZone>(&self, zone: &Tz) -> String
-    where
-        Tz::Offset: Display,
-    {
+    pub fn canonical(&self, zone: &TimeZone) -> String {
         let mut parts = Vec::new();
         if !self.title.is_empty() {
             parts.push(self.title.clone());
@@ -225,34 +211,30 @@ fn wrapped(value: &str) -> String {
 mod tests {
     use super::super::parse;
     use super::*;
-    use crate::zone::{pinned, ZonedTime};
-    use chrono::FixedOffset;
+    use crate::ZonedTime;
 
     /// Thursday 2026-11-05 10:00, five hours behind UTC.
     fn now() -> ZonedTime {
-        pinned(
-            FixedOffset::west_opt(5 * 3600)
-                .unwrap()
-                .with_ymd_and_hms(2026, 11, 5, 10, 0, 0)
-                .unwrap(),
-        )
+        "2026-11-05T10:00:00-05:00[-05:00]"
+            .parse::<jiff::ZonedDateTime>()
+            .unwrap()
     }
 
     fn summary(input: &str) -> String {
         let clock = now();
-        parse(input, &clock).summary(&clock.timezone())
+        parse(input, &clock).summary(clock.time_zone())
     }
 
     fn canonical(input: &str) -> String {
         let clock = now();
-        parse(input, &clock).canonical(&clock.timezone())
+        parse(input, &clock).canonical(clock.time_zone())
     }
 
     /// Every field, with the parse and the re-parse side by side when one differs.
     fn assert_round_trips(input: &str) {
         let clock = now();
         let first = parse(input, &clock);
-        let line = first.canonical(&clock.timezone());
+        let line = first.canonical(clock.time_zone());
         let second = parse(&line, &clock);
         assert_eq!(
             second.title, first.title,
@@ -288,7 +270,7 @@ mod tests {
         );
         assert!(second.same_fields(&first), "{input:?} -> {line:?}");
         // And the canonical form is a fixed point: rewriting it changes nothing.
-        assert_eq!(second.canonical(&clock.timezone()), line, "for {input:?}");
+        assert_eq!(second.canonical(clock.time_zone()), line, "for {input:?}");
     }
 
     #[test]
@@ -440,7 +422,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(" ");
             let first = parse(&line, &clock);
-            let best = first.canonical(&clock.timezone());
+            let best = first.canonical(clock.time_zone());
             let second = parse(&best, &clock);
             assert!(
                 second.same_fields(&first),
@@ -521,15 +503,17 @@ mod tests {
     fn a_date_is_described_in_the_zone_it_was_typed_in() {
         // Typed in January in New York for a day in July: read back at July's offset,
         // the defaults stay defaults and no stray time appears.
-        use chrono_tz::America::New_York;
-        let january = New_York.with_ymd_and_hms(2027, 1, 15, 10, 0, 0).unwrap();
+        use crate::quickadd::new_york;
+        let january = jiff::civil::datetime(2027, 1, 15, 10, 0, 0, 0)
+            .to_zoned_datetime(new_york())
+            .unwrap();
         let parsed = parse("fireworks start 2027-07-04 due 2027-07-04", &january);
         assert_eq!(
-            parsed.summary(&New_York),
+            parsed.summary(&new_york()),
             "title \"fireworks\" · due Sun 4 Jul 2027 · starts Sun 4 Jul 2027"
         );
         assert_eq!(
-            parsed.canonical(&New_York),
+            parsed.canonical(&new_york()),
             "fireworks due 2027-07-04 start 2027-07-04"
         );
     }

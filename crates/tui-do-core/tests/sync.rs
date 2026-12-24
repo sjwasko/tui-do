@@ -16,7 +16,6 @@
 
 use std::sync::Arc;
 
-use chrono::TimeZone;
 use serde_json::json;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use tui_do_api::models::{Label, LabelId, Project, ProjectId, Task, TaskId};
@@ -295,7 +294,7 @@ async fn a_task_a_pull_skipped_stays_inside_the_next_pulls_window() {
     // The task's own `updated` is 2026-08-01T10:00:00Z. The watermark must not have moved
     // past it, or the next incremental pull asks a window this task is not in.
     let watermark = store.last_pull().await.unwrap().expect("a watermark");
-    let task_updated = chrono::Utc.with_ymd_and_hms(2026, 8, 1, 10, 0, 0).unwrap();
+    let task_updated = "2026-08-01T10:00:00Z".parse::<jiff::Timestamp>().unwrap();
     assert!(
         watermark <= task_updated,
         "the watermark moved to {watermark}, past the {task_updated} of a task the pull \
@@ -864,7 +863,7 @@ async fn a_push_does_not_revert_what_another_box_changed() {
     let mut after = task(1, "original");
     after.priority = 4;
     store.upsert_tasks(vec![before.clone()]).await.unwrap();
-    before.updated = Some(chrono::Utc.with_ymd_and_hms(2026, 8, 1, 10, 0, 0).unwrap()).into();
+    before.updated = Some("2026-08-01T10:00:00Z".parse::<jiff::Timestamp>().unwrap()).into();
     store
         .queue(Mutation::UpdateTask {
             before: Box::new(before),
@@ -1924,9 +1923,9 @@ async fn an_incremental_pull_asks_only_for_what_changed_since_the_watermark() {
     let server = MockServer::start().await;
     mount_pull(&server, vec![task_json(1, "edited since")]).await;
     let store = Store::in_memory().unwrap();
-    let watermark = chrono::Utc.with_ymd_and_hms(2026, 8, 25, 12, 0, 0).unwrap();
+    let watermark = "2026-08-25T12:00:00Z".parse::<jiff::Timestamp>().unwrap();
     store
-        .set_state(LAST_PULL, watermark.to_rfc3339())
+        .set_state(LAST_PULL, watermark.to_string())
         .await
         .unwrap();
 
@@ -1961,7 +1960,7 @@ async fn an_incremental_pull_does_not_delete_what_it_did_not_mention() {
         .await
         .unwrap();
     store
-        .set_state(LAST_PULL, chrono::Utc::now().to_rfc3339())
+        .set_state(LAST_PULL, jiff::Timestamp::now().to_string())
         .await
         .unwrap();
 
@@ -2009,9 +2008,9 @@ async fn the_watermark_is_stamped_from_before_the_requests_not_after() {
     let store = Store::in_memory().unwrap();
     let (sync, _rx) = engine(&server, &store);
 
-    let before = chrono::Utc::now();
+    let before = jiff::Timestamp::now();
     sync.pull().await.unwrap();
-    let after = chrono::Utc::now();
+    let after = jiff::Timestamp::now();
 
     let stamped = store.last_pull().await.unwrap().expect("a watermark");
     assert!(stamped >= before && stamped <= after);
@@ -3032,7 +3031,7 @@ async fn a_retry_adopts_its_own_task_even_after_a_pull_has_stored_it() {
     // server after this create was queued, with nothing of its own queued here, is ours.
     let server = MockServer::start().await;
     let mut ours = task_json(3915, "whiskey");
-    ours["created"] = json!(chrono::Utc::now().to_rfc3339());
+    ours["created"] = json!(jiff::Timestamp::now().to_string());
     Mock::given(method("GET"))
         .and(path(format!("{API}/tasks")))
         .and(query_param("s", "whiskey"))
@@ -3069,7 +3068,7 @@ async fn a_retry_adopts_its_own_task_even_after_a_pull_has_stored_it() {
         .unwrap();
     // What the pull in the same pass did with the task the timed-out request made.
     let mut pulled = task(3915, "whiskey");
-    pulled.created = Some(chrono::Utc::now()).into();
+    pulled.created = Some(jiff::Timestamp::now()).into();
     store.upsert_tasks_from_server(vec![pulled]).await.unwrap();
 
     let (sync, _rx) = engine(&server, &store);
@@ -3557,7 +3556,7 @@ async fn a_failed_entry_is_due_once_its_backoff_ends() {
         })
         .await
         .unwrap();
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     assert!(!store.retry_is_due(now).await.unwrap(), "never tried");
     store
         .defer(entry.id, "down".to_string(), None)
@@ -3567,6 +3566,6 @@ async fn a_failed_entry_is_due_once_its_backoff_ends() {
         !store.retry_is_due(now).await.unwrap(),
         "inside its backoff"
     );
-    let later = now + chrono::TimeDelta::seconds(10);
+    let later = now + jiff::SignedDuration::from_secs(10);
     assert!(store.retry_is_due(later).await.unwrap());
 }

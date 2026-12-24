@@ -32,7 +32,7 @@ mod words;
 
 use std::ops::Range;
 
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::ZonedDateTime;
 
 pub use dates::{DateField, Unit};
 pub use echo::name_token;
@@ -112,10 +112,10 @@ pub struct Parsed {
     pub priority: Option<u8>,
 
     /// When the task is due.
-    pub due_date: Option<DateTime<Utc>>,
+    pub due_date: Option<jiff::Timestamp>,
 
     /// When work should start.
-    pub start_date: Option<DateTime<Utc>>,
+    pub start_date: Option<jiff::Timestamp>,
 
     /// How often it repeats.
     pub repeat: Option<Repeat>,
@@ -145,15 +145,15 @@ pub const REPEAT_MAX_SECONDS: i64 = 315_360_000;
 /// accepted and the server ended up with no due date. The year 1 is Go's zero time,
 /// which Vikunja reads as unset, and 23:59 on 9999-12-31 anywhere west of UTC is in the
 /// year 10000 once converted, past what a four-digit year can hold.
-pub const DATE_YEARS: std::ops::RangeInclusive<i32> = 2..=9999;
+pub const DATE_YEARS: std::ops::RangeInclusive<i16> = 2..=9998;
 
 /// Why Vikunja could not store `at` as the `name` date, if it could not ([`DATE_YEARS`]).
 ///
 /// Shared by quick add and by every field that sets a date on its own -- the edit form's
 /// Due and the `d` prompt -- so the three cannot disagree about what the server keeps.
 #[must_use]
-pub fn date_refusal(name: &str, at: DateTime<Utc>) -> Option<String> {
-    let year = chrono::Datelike::year(&at);
+pub fn date_refusal(name: &str, at: jiff::Timestamp) -> Option<String> {
+    let year = at.to_zoned_datetime(jiff::tz::TimeZone::UTC).year();
     (!DATE_YEARS.contains(&year)).then(|| {
         format!(
             "the {name} date falls in the year {year} in UTC, and Vikunja keeps only dates \
@@ -204,9 +204,9 @@ impl Parsed {
 /// Read one line of quick-add input.
 ///
 /// `now` supplies both the current instant and the timezone relative dates resolve
-/// against, so the runtime passes its clock in `Zone::Local` (see [`crate::zone`]) and
+/// against, so the runtime passes its clock in the machine's zone and
 /// tests pass whatever zone they like.
-pub fn parse<Tz: TimeZone>(input: &str, now: &DateTime<Tz>) -> Parsed {
+pub fn parse(input: &str, now: &ZonedDateTime) -> Parsed {
     parse_keeping(input, now, &[])
 }
 
@@ -221,7 +221,7 @@ pub fn parse<Tz: TimeZone>(input: &str, now: &DateTime<Tz>) -> Parsed {
 /// A kept label is still not read as a date or a repeat, and it does not keep a date in
 /// the title that would have left it (see [`ends_the_line`]): only the label's own text
 /// stays, so whether a label exists changes nothing else about the task.
-pub fn parse_keeping<Tz: TimeZone>(input: &str, now: &DateTime<Tz>, kept: &[String]) -> Parsed {
+pub fn parse_keeping(input: &str, now: &ZonedDateTime, kept: &[String]) -> Parsed {
     parse_kept(
         input,
         now,
@@ -260,7 +260,7 @@ fn is_kept(names: &[String], value: &str) -> bool {
 /// Read one line as [`parse_keeping`] does, for unknown users as well as labels: every
 /// name in `kept` stays in the title exactly as typed. An unknown `@user` used to be taken
 /// out and then left off, so `call @mom about rent` was saved as `call about rent`.
-pub fn parse_kept<Tz: TimeZone>(input: &str, now: &DateTime<Tz>, kept: Kept<'_>) -> Parsed {
+pub fn parse_kept(input: &str, now: &ZonedDateTime, kept: Kept<'_>) -> Parsed {
     let mut parsed = Parsed::default();
     let mut consumed: Vec<Range<usize>> = Vec::new();
     // Kept labels: in the title, but no more a reason to keep a date there than a label.
@@ -410,7 +410,7 @@ fn is_trailing(ch: char) -> bool {
 /// in front of it: in a sentence those need the keyword, because they read as well as a
 /// decimal or a fraction, but in a date field a date is the only thing they can be.
 #[must_use]
-pub fn parse_due<Tz: TimeZone>(input: &str, now: &DateTime<Tz>) -> Option<DateTime<Utc>> {
+pub fn parse_due(input: &str, now: &ZonedDateTime) -> Option<jiff::Timestamp> {
     dates::find(&words::split(input), now, dates::Keyword::Given)
         .into_iter()
         .rev()
@@ -433,19 +433,15 @@ pub fn parse_due<Tz: TimeZone>(input: &str, now: &DateTime<Tz>) -> Option<DateTi
 /// left untouched is never parsed, so that only matters when it is retyped, and the
 /// parser has no syntax for an offset to disambiguate it with.
 #[must_use]
-pub fn due_text<Tz: TimeZone>(due: Option<DateTime<Utc>>, now: &DateTime<Tz>) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    use chrono::Timelike as _;
+pub fn due_text(due: Option<jiff::Timestamp>, now: &ZonedDateTime) -> String {
     let Some(due) = due else {
         return String::new();
     };
-    let local = due.with_timezone(&now.timezone());
+    let local = due.to_zoned_datetime(now.time_zone().clone());
     if (local.hour(), local.minute()) == DateField::Due.default_time() {
-        local.format("%Y-%m-%d").to_string()
+        local.strftime("%Y-%m-%d").to_string()
     } else {
-        local.format("%Y-%m-%d at %H:%M").to_string()
+        local.strftime("%Y-%m-%d at %H:%M").to_string()
     }
 }
 
@@ -530,17 +526,22 @@ fn repeat_at(words: &[words::Word], start: usize) -> Option<(Repeat, Range<usize
     ))
 }
 
+/// New York's rules, for the daylight-saving tests here and in the submodules.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+fn new_york() -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use chrono::FixedOffset;
 
     /// Wednesday 2026-08-26 10:00, five hours behind UTC.
-    fn now() -> DateTime<FixedOffset> {
-        FixedOffset::west_opt(5 * 3600)
-            .unwrap()
-            .with_ymd_and_hms(2026, 8, 26, 10, 0, 0)
+    fn now() -> jiff::ZonedDateTime {
+        "2026-08-26T10:00:00-05:00[-05:00]"
+            .parse::<jiff::ZonedDateTime>()
             .unwrap()
     }
 
@@ -548,10 +549,10 @@ mod tests {
         parse(input, &now())
     }
 
-    fn local(at: Option<DateTime<Utc>>) -> String {
+    fn local(at: Option<jiff::Timestamp>) -> String {
         at.map(|d| {
-            d.with_timezone(&now().timezone())
-                .format("%Y-%m-%d %H:%M")
+            d.to_zoned_datetime(now().time_zone().clone())
+                .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         })
         .unwrap_or_else(|| "none".to_string())
@@ -559,20 +560,17 @@ mod tests {
 
     /// Thursday 2026-11-05 22:30, five hours behind UTC: late enough in the day that an
     /// hour count crosses midnight.
-    fn evening() -> crate::zone::ZonedTime {
-        crate::zone::pinned(
-            FixedOffset::west_opt(5 * 3600)
-                .unwrap()
-                .with_ymd_and_hms(2026, 11, 5, 22, 30, 0)
-                .unwrap(),
-        )
+    fn evening() -> crate::ZonedTime {
+        "2026-11-05T22:30:00-05:00[-05:00]"
+            .parse::<jiff::ZonedDateTime>()
+            .unwrap()
     }
 
     /// `at` on `evening()`'s wall clock.
-    fn on_evening(at: Option<DateTime<Utc>>) -> String {
+    fn on_evening(at: Option<jiff::Timestamp>) -> String {
         at.map(|d| {
-            d.with_timezone(&evening().timezone())
-                .format("%Y-%m-%d %H:%M")
+            d.to_zoned_datetime(evening().time_zone().clone())
+                .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         })
         .unwrap_or_else(|| "none".to_string())
@@ -686,18 +684,15 @@ mod tests {
         assert_eq!(on_evening(parsed.start_date), "2026-11-06 01:30");
 
         // An exact instant, to the minute, so the canonical line names it and reads back.
-        let seconds = crate::zone::pinned(
-            FixedOffset::west_opt(5 * 3600)
-                .unwrap()
-                .with_ymd_and_hms(2026, 11, 5, 22, 30, 41)
-                .unwrap(),
-        );
+        let seconds = "2026-11-05T22:30:41-05:00[-05:00]"
+            .parse::<jiff::ZonedDateTime>()
+            .unwrap();
         let parsed = parse("call in 30 hours", &seconds);
         assert_eq!(
             parsed.due_date,
-            Some(Utc.with_ymd_and_hms(2026, 11, 7, 9, 30, 0).unwrap())
+            Some("2026-11-07T09:30:00Z".parse::<jiff::Timestamp>().unwrap())
         );
-        let line = parsed.canonical(&seconds.timezone());
+        let line = parsed.canonical(seconds.time_zone());
         assert_eq!(line, "call due 2026-11-07 at 04:30");
         assert!(parse(&line, &seconds).same_fields(&parsed));
     }
@@ -711,7 +706,7 @@ mod tests {
         assert_eq!(parsed.title, "Fix it");
         assert_eq!(on_evening(parsed.start_date), "2026-11-09 09:00");
         assert_eq!(
-            parsed.canonical(&clock.timezone()),
+            parsed.canonical(clock.time_zone()),
             "Fix it start 2026-11-09 at 09:00"
         );
         let token = &parsed.tokens[0];
@@ -814,7 +809,7 @@ mod tests {
         // And a name that ends in punctuation is written back in brackets, so it reads
         // back whole.
         let parsed = parse(r#"Tag it *"v1.""#, &clock);
-        let line = parsed.canonical(&clock.timezone());
+        let line = parsed.canonical(clock.time_zone());
         assert_eq!(line, "Tag it *[v1.]");
         assert!(parse(&line, &clock).same_fields(&parsed));
     }
@@ -889,10 +884,10 @@ mod tests {
         let zero = p("party due 0001-01-01").server_refusal().unwrap();
         assert!(zero.contains("due date"), "{zero}");
         assert!(zero.contains("year 1"), "{zero}");
-        assert!(zero.contains("between the years 2 and 9999"), "{zero}");
+        assert!(zero.contains("between the years 2 and 9998"), "{zero}");
         let far = p("party due 9999-12-31").server_refusal().unwrap();
         assert!(far.contains("due date"), "{far}");
-        assert!(far.contains("year 10000"), "{far}");
+        assert!(far.contains("year 9999"), "{far}");
         let start = p("party start 0001-06-01").server_refusal().unwrap();
         assert!(start.contains("start date"), "{start}");
         assert!(p("party start 9999-12-31 at 20:00")
@@ -901,8 +896,8 @@ mod tests {
 
         // Just inside, either way.
         assert_eq!(p("party due 0002-01-01").server_refusal(), None);
-        assert_eq!(p("party due 9999-12-30").server_refusal(), None);
-        assert_eq!(p("party start 9999-12-31").server_refusal(), None);
+        assert_eq!(p("party due 9998-12-30").server_refusal(), None);
+        assert_eq!(p("party start 9998-12-31").server_refusal(), None);
     }
 
     #[test]
@@ -1350,9 +1345,9 @@ mod tests {
     #[test]
     fn due_text_is_iso_in_the_readers_zone() {
         // 2027-03-11T04:59Z is 10 March 23:59 at -05:00 (BUG-30).
-        let due = Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap();
+        let due = "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap();
         assert_eq!(due_text(Some(due), &now()), "2027-03-10");
-        let at_two = Utc.with_ymd_and_hms(2027, 3, 10, 19, 0, 0).unwrap();
+        let at_two = "2027-03-10T19:00:00Z".parse::<jiff::Timestamp>().unwrap();
         assert_eq!(due_text(Some(at_two), &now()), "2027-03-10 at 14:00");
         assert_eq!(due_text(None, &now()), "");
     }
@@ -1360,9 +1355,9 @@ mod tests {
     #[test]
     fn due_text_reads_back_to_the_same_instant() {
         for due in [
-            Utc.with_ymd_and_hms(2027, 3, 11, 4, 59, 0).unwrap(),
-            Utc.with_ymd_and_hms(2027, 3, 10, 19, 0, 0).unwrap(),
-            Utc.with_ymd_and_hms(2026, 12, 1, 5, 30, 0).unwrap(),
+            "2027-03-11T04:59:00Z".parse::<jiff::Timestamp>().unwrap(),
+            "2027-03-10T19:00:00Z".parse::<jiff::Timestamp>().unwrap(),
+            "2026-12-01T05:30:00Z".parse::<jiff::Timestamp>().unwrap(),
         ] {
             let text = due_text(Some(due), &now());
             assert_eq!(parse_due(&text, &now()), Some(due), "{text:?}");
@@ -1371,11 +1366,12 @@ mod tests {
 
     #[test]
     fn due_text_in_a_repeated_hour_reads_back_as_the_earlier_one() {
-        use chrono_tz::America::New_York;
         // 2027-11-07 01:30 happens twice in New York: 05:30Z at EDT, then 06:30Z at EST.
-        let now = New_York.with_ymd_and_hms(2027, 1, 15, 10, 0, 0).unwrap();
-        let first = Utc.with_ymd_and_hms(2027, 11, 7, 5, 30, 0).unwrap();
-        let second = Utc.with_ymd_and_hms(2027, 11, 7, 6, 30, 0).unwrap();
+        let now = jiff::civil::datetime(2027, 1, 15, 10, 0, 0, 0)
+            .to_zoned_datetime(new_york())
+            .unwrap();
+        let first = "2027-11-07T05:30:00Z".parse::<jiff::Timestamp>().unwrap();
+        let second = "2027-11-07T06:30:00Z".parse::<jiff::Timestamp>().unwrap();
 
         assert_eq!(due_text(Some(first), &now), "2027-11-07 at 01:30");
         assert_eq!(due_text(Some(second), &now), "2027-11-07 at 01:30");

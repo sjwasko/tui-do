@@ -4,7 +4,6 @@
 //! remembering grows and a schema migration per fact is a poor trade. Values are text;
 //! callers parse what they wrote.
 
-use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::Store;
@@ -107,7 +106,7 @@ impl Store {
     ///
     /// # Errors
     /// [`crate::CoreError::Store`] on any SQL failure.
-    pub async fn last_pull(&self) -> Result<Option<DateTime<Utc>>> {
+    pub async fn last_pull(&self) -> Result<Option<jiff::Timestamp>> {
         self.timestamp(LAST_PULL).await
     }
 
@@ -120,7 +119,7 @@ impl Store {
     ///
     /// # Errors
     /// [`crate::CoreError::Store`] on any SQL failure.
-    pub async fn last_reconcile(&self) -> Result<Option<DateTime<Utc>>> {
+    pub async fn last_reconcile(&self) -> Result<Option<jiff::Timestamp>> {
         self.timestamp(LAST_RECONCILE).await
     }
 
@@ -129,12 +128,11 @@ impl Store {
     /// A value that will not parse reads as absent rather than as an error: the caller's
     /// answer to "no watermark" is to fetch everything, which is the safe thing to do
     /// about a watermark nobody can read.
-    async fn timestamp(&self, key: &str) -> Result<Option<DateTime<Utc>>> {
-        Ok(self.state(key).await?.and_then(|raw| {
-            DateTime::parse_from_rfc3339(&raw)
-                .ok()
-                .map(|dt| dt.with_timezone(&Utc))
-        }))
+    async fn timestamp(&self, key: &str) -> Result<Option<jiff::Timestamp>> {
+        Ok(self
+            .state(key)
+            .await?
+            .and_then(|raw| raw.parse::<jiff::Timestamp>().ok()))
     }
 
     /// The server's page cap as last seen, if a session has ever read `/info`.
@@ -185,9 +183,9 @@ mod tests {
     #[tokio::test]
     async fn the_last_pull_time_round_trips() {
         let store = Store::in_memory().unwrap();
-        let when = Utc::now();
-        store.set_state(LAST_PULL, when.to_rfc3339()).await.unwrap();
+        let when = jiff::Timestamp::now();
+        store.set_state(LAST_PULL, when.to_string()).await.unwrap();
         let read = store.last_pull().await.unwrap().expect("a timestamp");
-        assert_eq!(read.timestamp(), when.timestamp());
+        assert_eq!(read, when);
     }
 }

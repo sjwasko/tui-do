@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, Row, Transaction};
 
 use crate::error::Result;
@@ -38,17 +37,24 @@ pub(super) fn group_by_task<T>(
 }
 
 /// Read a nullable timestamp column.
-pub(super) fn instant(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<DateTime<Utc>>> {
+pub(super) fn instant(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<jiff::Timestamp>> {
     let raw: Option<String> = row.get(column)?;
     Ok(raw
         .as_deref()
-        .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
-        .map(|dt| dt.with_timezone(&Utc)))
+        .and_then(|text| text.parse::<jiff::Timestamp>().ok()))
 }
 
 /// Render a timestamp for storage. `None` is `NULL`, not year one.
-pub(super) fn stamp(value: Option<DateTime<Utc>>) -> Option<String> {
-    value.map(|dt| dt.to_rfc3339())
+pub(super) fn stamp(value: Option<jiff::Timestamp>) -> Option<String> {
+    value.map(rfc3339)
+}
+
+/// One instant as the store writes it: `2026-08-24T14:10:00+00:00`.
+///
+/// The offset is spelled out rather than `Z` because SQLite orders these columns as text,
+/// and every row written before `jiff` replaced `chrono` has it that way.
+pub(super) fn rfc3339(at: jiff::Timestamp) -> String {
+    at.display_with_offset(jiff::tz::Offset::UTC).to_string()
 }
 
 /// Escape the wildcards in a `LIKE` pattern.
@@ -141,15 +147,12 @@ mod tests {
     #[test]
     fn a_timestamp_round_trips_and_none_stays_none() {
         assert_eq!(stamp(None), None);
-        let when = DateTime::parse_from_rfc3339("2026-08-24T14:10:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let when = "2026-08-24T14:10:00Z".parse::<jiff::Timestamp>().unwrap();
         let text = stamp(Some(when)).unwrap();
         assert_eq!(
-            DateTime::parse_from_rfc3339(&text)
-                .unwrap()
-                .with_timezone(&Utc),
-            when
+            text, "2026-08-24T14:10:00+00:00",
+            "the form older rows are in"
         );
+        assert_eq!(text.parse::<jiff::Timestamp>().unwrap(), when);
     }
 }

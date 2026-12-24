@@ -8,7 +8,6 @@
 //! Only the visible window is laid out. A 1,900-row query must not re-wrap 1,900 titles
 //! to draw thirty of them.
 
-use chrono::{DateTime, Datelike, Utc};
 use ratatui::text::{Line, Span};
 use tui_do_core::config::columns::{Column, ColumnLayout, ColumnSpec};
 use tui_do_core::models::{Project, Task, TaskId};
@@ -184,7 +183,7 @@ pub struct RowContext<'a> {
     /// The colours.
     pub theme: Theme,
     /// The time the runtime last reported.
-    pub now: ZonedTime,
+    pub now: &'a ZonedTime,
 }
 
 /// Lay out `tasks` into rows.
@@ -640,7 +639,7 @@ pub const fn priority_name(priority: i64) -> &'static str {
 
 /// A due date as a person would say it.
 #[must_use]
-pub fn relative_date(date: Option<DateTime<Utc>>, now: ZonedTime) -> String {
+pub fn relative_date(date: Option<jiff::Timestamp>, now: &ZonedTime) -> String {
     let Some(date) = date else {
         return "—".to_string();
     };
@@ -648,16 +647,16 @@ pub fn relative_date(date: Option<DateTime<Utc>>, now: ZonedTime) -> String {
     // calendar the user is living in, and a due date stored as 2026-08-27T04:59Z is the
     // evening of the 26th for a UTC-5 reader -- comparing UTC days calls that "Tomorrow"
     // and then, at midnight UTC, "Today" while the evening it names has already gone.
-    let date = date.with_timezone(&now.timezone());
-    let days = (date.date_naive() - now.date_naive()).num_days();
+    let date = date.to_zoned_datetime(now.time_zone().clone());
+    let days = (date.date() - now.date()).get_days();
     match days {
         0 => "Today".to_string(),
         1 => "Tomorrow".to_string(),
         -1 => "Yesterday".to_string(),
         2..=6 => format!("in {days} days"),
         -6..=-2 => format!("{} days ago", -days),
-        _ if date.year() == now.year() => date.format("%b %-d").to_string(),
-        _ => date.format("%b %-d, %y").to_string(),
+        _ if date.year() == now.year() => date.strftime("%b %-d").to_string(),
+        _ => date.strftime("%b %-d, %y").to_string(),
     }
 }
 
@@ -665,7 +664,6 @@ pub fn relative_date(date: Option<DateTime<Utc>>, now: ZonedTime) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use tui_do_core::config::columns::ColumnSpec;
 
     // Zero offset, so the expectations below are unchanged;
@@ -914,43 +912,56 @@ mod tests {
         // the question in UTC and the two instants land on different calendar days, so
         // the row says "Tomorrow" about this evening. The same mislabelling is what makes
         // a task due tonight read as overdue at midnight UTC rather than at midnight.
-        let eastern = chrono::FixedOffset::west_opt(5 * 3600).unwrap();
         // 21:00 on the 26th where the reader is; 02:00 on the 27th in UTC.
-        let evening = Utc.with_ymd_and_hms(2026, 8, 27, 2, 0, 0).unwrap();
+        let evening = "2026-08-27T02:00:00Z".parse::<jiff::Timestamp>().unwrap();
 
-        let before =
-            tui_do_core::zone::pinned(eastern.with_ymd_and_hms(2026, 8, 26, 16, 0, 0).unwrap());
-        assert_eq!(relative_date(Some(evening), before), "Today");
+        let before = "2026-08-26T16:00:00-05:00[-05:00]"
+            .parse::<ZonedTime>()
+            .unwrap();
+        assert_eq!(relative_date(Some(evening), &before), "Today");
 
         // And the day turns over at the reader's midnight, not at UTC's: an hour past it,
         // that same evening is behind them.
-        let after =
-            tui_do_core::zone::pinned(eastern.with_ymd_and_hms(2026, 8, 27, 1, 0, 0).unwrap());
-        assert_eq!(relative_date(Some(evening), after), "Yesterday");
+        let after = "2026-08-27T01:00:00-05:00[-05:00]"
+            .parse::<ZonedTime>()
+            .unwrap();
+        assert_eq!(relative_date(Some(evening), &after), "Yesterday");
     }
 
     #[test]
     fn a_date_reads_the_way_a_person_would_say_it() {
-        assert_eq!(relative_date(None, here()), "—");
-        assert_eq!(relative_date(Some(now()), here()), "Today");
+        assert_eq!(relative_date(None, &here()), "—");
+        assert_eq!(relative_date(Some(now()), &here()), "Today");
         assert_eq!(
-            relative_date(Some(now() + chrono::Duration::days(1)), here()),
+            relative_date(Some(now() + jiff::SignedDuration::from_hours(24)), &here()),
             "Tomorrow"
         );
         assert_eq!(
-            relative_date(Some(now() + chrono::Duration::days(3)), here()),
+            relative_date(
+                Some(now() + jiff::SignedDuration::from_hours(24 * 3)),
+                &here()
+            ),
             "in 3 days"
         );
         assert_eq!(
-            relative_date(Some(now() - chrono::Duration::days(3)), here()),
+            relative_date(
+                Some(now() - jiff::SignedDuration::from_hours(24 * 3)),
+                &here()
+            ),
             "3 days ago"
         );
         assert_eq!(
-            relative_date(Some(now() + chrono::Duration::days(30)), here()),
+            relative_date(
+                Some(now() + jiff::SignedDuration::from_hours(24 * 30)),
+                &here()
+            ),
             "Sep 23"
         );
         assert_eq!(
-            relative_date(Some(now() + chrono::Duration::days(400)), here()),
+            relative_date(
+                Some(now() + jiff::SignedDuration::from_hours(24 * 400)),
+                &here()
+            ),
             "Sep 28, 27"
         );
     }
@@ -978,7 +989,7 @@ mod tests {
             RowContext {
                 projects: &[],
                 theme,
-                now: here(),
+                now: &here(),
             },
         );
         assert_eq!(rows[0].height, MAX_ROW_LINES);
@@ -1008,11 +1019,11 @@ mod tests {
         )
     }
 
-    fn plain_context() -> RowContext<'static> {
+    fn plain_context(now: &ZonedTime) -> RowContext<'_> {
         RowContext {
             projects: &[],
             theme: Theme::new(crate::theme::ColorDepth::TrueColor),
-            now: here(),
+            now,
         }
     }
 
@@ -1021,14 +1032,16 @@ mod tests {
         // The whole bug: twelve lines of room, but every row is three lines tall, so
         // four tasks fit -- not twelve.
         let tasks = wrapping(18);
-        let context = plain_context();
+        let clock = here();
+        let context = plain_context(&clock);
         assert_eq!(fit(&tasks, &narrow(), context, 0, 12), 4);
     }
 
     #[test]
     fn a_selection_below_the_fold_pulls_the_offset_down_to_it() {
         let tasks = wrapping(18);
-        let context = plain_context();
+        let clock = here();
+        let context = plain_context(&clock);
         // Four rows fit, so showing the twelfth means starting at the ninth.
         assert_eq!(first_visible(&tasks, &narrow(), context, 11, 12), 8);
         assert_eq!(first_visible(&tasks, &narrow(), context, 17, 12), 14);
@@ -1038,7 +1051,8 @@ mod tests {
     fn a_row_taller_than_the_body_is_still_shown() {
         // Otherwise the walk backwards finds nothing that fits and the list sticks.
         let tasks = wrapping(4);
-        let context = plain_context();
+        let clock = here();
+        let context = plain_context(&clock);
         assert_eq!(first_visible(&tasks, &narrow(), context, 2, 1), 2);
         assert_eq!(fit(&tasks, &narrow(), context, 2, 1), 1);
     }
@@ -1048,7 +1062,7 @@ mod tests {
             .iter()
             .position(|column| column.column == Column::Title)
             .unwrap();
-        let rows = render(&[task], columns, plain_context());
+        let rows = render(&[task], columns, plain_context(&here()));
         rows[0].cells[index]
             .first()
             .unwrap()
@@ -1086,7 +1100,7 @@ mod tests {
         for (priority, mark) in [(3, "!!!"), (4, "!!!!"), (5, "!!!!!")] {
             let spans = title_line(prioritised(priority), &columns);
             assert_eq!(spans[0].0, mark);
-            assert_eq!(spans[0].1, plain_context().theme.priority(priority));
+            assert_eq!(spans[0].1, plain_context(&here()).theme.priority(priority));
             assert_eq!(spans[1].0, " Renew the domain before it lapses");
         }
     }

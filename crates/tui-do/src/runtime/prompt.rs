@@ -94,7 +94,7 @@ pub(super) fn placeholder(vocabulary: &Vocabulary, now: &ZonedTime) -> String {
             format!("{sigil}{name}")
         }
     };
-    let day = (now.date_naive() + chrono::Days::new(4)).format("%Y-%m-%d");
+    let day = (now.date() + jiff::Span::new().days(4)).strftime("%Y-%m-%d");
     format!(
         "Call the dentist {} {} !3 due {day}",
         token('+', vocabulary.projects.first(), "Personal"),
@@ -221,7 +221,7 @@ fn render(frame: &mut Frame<'_>, prompt: &Prompt) {
             // word. Control characters out, as everywhere tui-do prints a title.
             format!(
                 "→ {}",
-                super::printable(&parsed.summary(&prompt.now.timezone()))
+                super::printable(&parsed.summary(prompt.now.time_zone()))
             ),
             theme.accent(),
         )
@@ -257,7 +257,6 @@ fn render(frame: &mut Frame<'_>, prompt: &Prompt) {
 mod tests {
     use std::collections::VecDeque;
 
-    use chrono::TimeZone as _;
     use crossterm::event::{KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
     use ratatui::{TerminalOptions, Viewport};
@@ -266,12 +265,9 @@ mod tests {
     use super::*;
 
     fn now() -> ZonedTime {
-        tui_do_core::zone::pinned(
-            chrono::FixedOffset::west_opt(5 * 3600)
-                .unwrap()
-                .with_ymd_and_hms(2026, 11, 8, 10, 0, 0)
-                .unwrap(),
-        )
+        "2026-11-08T10:00:00-05:00[-05:00]"
+            .parse::<jiff::ZonedDateTime>()
+            .unwrap()
     }
 
     fn vocabulary() -> Vocabulary {

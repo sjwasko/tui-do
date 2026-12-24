@@ -6,11 +6,12 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use tui_do_api::models::{Label, LabelId, TaskId};
 
-use super::sql::{escape_like, group_by_task, instant, joined_user, keep_ids, stamp, upsert_user};
+use super::sql::{
+    escape_like, group_by_task, instant, joined_user, keep_ids, rfc3339, stamp, upsert_user,
+};
 use super::Store;
 use crate::error::Result;
 
@@ -76,7 +77,7 @@ impl Store {
     /// [`crate::CoreError::Store`] on any SQL failure. The whole batch is one
     /// transaction, so a partial page never lands.
     pub async fn upsert_labels(&self, labels: Vec<Label>) -> Result<usize> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             for label in &labels {
                 upsert_label(tx, label, now)?;
@@ -96,7 +97,7 @@ impl Store {
     /// # Errors
     /// [`crate::CoreError::Store`] on any SQL failure.
     pub async fn upsert_labels_from_server(&self, labels: Vec<Label>) -> Result<usize> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             let mut stored = 0;
             for label in &labels {
@@ -238,7 +239,11 @@ impl Store {
 ///
 /// Shared with the task upsert, which sees labels embedded in tasks. A provisional label
 /// whose `CreateLabel` is no longer queued is skipped; see [`attach_label`].
-pub(super) fn upsert_label(tx: &Transaction<'_>, label: &Label, now: DateTime<Utc>) -> Result<()> {
+pub(super) fn upsert_label(
+    tx: &Transaction<'_>,
+    label: &Label,
+    now: jiff::Timestamp,
+) -> Result<()> {
     write_label(tx, label, now).map(|_| ())
 }
 
@@ -256,7 +261,7 @@ pub(super) fn attach_label(
     tx: &Transaction<'_>,
     task: TaskId,
     label: &Label,
-    now: DateTime<Utc>,
+    now: jiff::Timestamp,
 ) -> Result<()> {
     if write_label(tx, label, now)? {
         tx.execute(
@@ -276,7 +281,7 @@ pub(super) fn attach_server_label(
     tx: &Transaction<'_>,
     task: TaskId,
     label: &Label,
-    now: DateTime<Utc>,
+    now: jiff::Timestamp,
 ) -> Result<()> {
     if write_server_label(tx, label, now)? != ServerLabel::Absent {
         tx.execute(
@@ -304,7 +309,7 @@ enum ServerLabel {
 fn write_server_label(
     tx: &Transaction<'_>,
     label: &Label,
-    now: DateTime<Utc>,
+    now: jiff::Timestamp,
 ) -> Result<ServerLabel> {
     // Kept only when there is a local row to keep: a queued change with no row behind it
     // is better served by the server's copy than by a task that loses the link.
@@ -329,7 +334,7 @@ fn write_server_label(
 }
 
 /// The write behind both, answering whether the label was written.
-fn write_label(tx: &Transaction<'_>, label: &Label, now: DateTime<Utc>) -> Result<bool> {
+fn write_label(tx: &Transaction<'_>, label: &Label, now: jiff::Timestamp) -> Result<bool> {
     if label.id.get() < 0 && !is_being_created(tx, label.id)? {
         return Ok(false);
     }
@@ -357,7 +362,7 @@ fn write_label(tx: &Transaction<'_>, label: &Label, now: DateTime<Utc>) -> Resul
             label.created_by.as_ref().map_or(0, |u| u.id.get()),
             stamp(label.created.get()),
             stamp(label.updated.get()),
-            now.to_rfc3339(),
+            rfc3339(now),
         ],
     )?;
     Ok(true)

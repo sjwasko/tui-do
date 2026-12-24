@@ -1,17 +1,16 @@
-//! `Zone::Local` applies the machine's daylight-saving rules: BUG-20, end to end.
+//! The clock applies the machine's daylight-saving rules: BUG-20, end to end.
 //!
 //! This is the test of the *wiring*. `quickadd::dates`'s own `across_dst` tests hand the
-//! parser a `chrono_tz` zone directly, and the parser was always generic over the zone,
-//! so they passed before the fix too. What BUG-20 got wrong was the clock the runtime
+//! parser a zone with rules directly, so they passed before the fix too. What BUG-20 got wrong was the clock the runtime
 //! passed in: `Local::now().fixed_offset()`. Every case here builds its `now` the way
-//! `runtime::now()` does — an instant converted with `.with_timezone(&Zone::Local)` — and
+//! `runtime::now()` does — an instant in `TimeZone::system()` — and
 //! each fails if that conversion is reduced to a fixed offset.
 //!
 //! The zone comes from `TZ`, which a test cannot set for itself without `unsafe` and
 //! without racing every other test in the process. So the test re-runs this binary with
 //! `TZ` set and asserts in the child. The zone is a POSIX rule string rather than an IANA
 //! name, so it needs no zoneinfo files and runs the same in a bare container — which is
-//! also the musl build's situation, since chrono parses both itself.
+//! also the musl build's situation, since `jiff` parses both itself.
 // `print_stdout` for the one line the child prints to say it finished; see `FINISHED`.
 #![allow(
     clippy::unwrap_used,
@@ -22,9 +21,9 @@
 
 use std::process::Command;
 
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::tz::TimeZone;
 use tui_do_core::quickadd::parse;
-use tui_do_core::{Zone, ZonedTime};
+use tui_do_core::ZonedTime;
 
 /// New York's rules as a POSIX `TZ`: EST/EDT, second Sunday of March to first of November,
 /// changing at 02:00 local.
@@ -70,18 +69,18 @@ fn a_local_zone_resolves_a_date_at_the_offset_in_force_on_it() {
 
 /// The clock as `runtime::now()` builds it, at a pinned instant so no case depends on
 /// today's date.
-fn clock(utc: DateTime<Utc>) -> ZonedTime {
-    utc.with_timezone(&Zone::Local)
+fn clock(utc: jiff::Timestamp) -> ZonedTime {
+    utc.to_zoned_datetime(TimeZone::system())
 }
 
 /// Friday 2027-01-15, 10:00 EST.
 fn in_winter() -> ZonedTime {
-    clock(Utc.with_ymd_and_hms(2027, 1, 15, 15, 0, 0).unwrap())
+    clock("2027-01-15T15:00:00Z".parse::<jiff::Timestamp>().unwrap())
 }
 
 /// Wednesday 2026-08-26, 10:00 EDT.
 fn in_summer() -> ZonedTime {
-    clock(Utc.with_ymd_and_hms(2026, 8, 26, 14, 0, 0).unwrap())
+    clock("2026-08-26T14:00:00Z".parse::<jiff::Timestamp>().unwrap())
 }
 
 /// What the local wall clock reads at the instant `input` resolved to, with the offset
@@ -92,16 +91,16 @@ fn shown(input: &str, now: &ZonedTime) -> String {
         .due_date
         .or(parsed.start_date)
         .unwrap_or_else(|| panic!("a date should be found in {input:?}"));
-    at.with_timezone(&Zone::Local)
-        .format("%Y-%m-%d %H:%M %:z")
+    at.to_zoned_datetime(TimeZone::system())
+        .strftime("%Y-%m-%d %H:%M %:z")
         .to_string()
 }
 
 /// Runs only in the child, where `TZ` is Eastern.
 fn in_eastern() {
     // The clock itself must carry the zone's offset for its own instant.
-    assert_eq!(in_winter().to_rfc3339(), "2027-01-15T10:00:00-05:00");
-    assert_eq!(in_summer().to_rfc3339(), "2026-08-26T10:00:00-04:00");
+    assert_eq!(in_winter().offset(), jiff::tz::offset(-5));
+    assert_eq!(in_summer().offset(), jiff::tz::offset(-4));
 
     // (typed when, input, what the wall clock must read, what a frozen offset gave)
     let cases = [

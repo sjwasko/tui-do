@@ -13,7 +13,7 @@ authors.workspace = true
 tui-do-api.workspace = true
 tui-do-core.workspace = true
 tui-do-ui.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 crossterm.workspace = true
 tokio.workspace = true
 

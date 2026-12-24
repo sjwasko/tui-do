@@ -44,7 +44,6 @@
 
 use std::collections::VecDeque;
 
-use chrono::{DateTime, FixedOffset};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tui_do_api::{Client, Credentials};
 use tui_do_core::config::Config;
@@ -97,17 +96,12 @@ impl Harness {
     /// # Errors
     ///
     /// If the store cannot be opened or the client cannot be built.
-    pub fn new(uri: &str, now: DateTime<FixedOffset>) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(uri: &str, now: jiff::ZonedDateTime) -> Result<Self, Box<dyn std::error::Error>> {
         let client = Client::builder(uri.to_string())
             .credentials(Credentials::api_token("tk_test"))
             .build()?;
         Ok(Self {
-            model: Model::new(
-                &Config::example(),
-                Scope::All,
-                tui_do_core::zone::pinned(now),
-                (160, 40),
-            ),
+            model: Model::new(&Config::example(), Scope::All, now, (160, 40)),
             store: Store::in_memory()?,
             client,
             pending_push: false,

@@ -16,7 +16,8 @@
 
 use std::ops::Range;
 
-use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
+use jiff::civil::{Date, DateTime, Time, Weekday};
+use jiff::{SignedDuration, Span, ZonedDateTime};
 
 use super::words::Word;
 
@@ -36,7 +37,7 @@ pub struct DateMatch {
     pub field: DateField,
 
     /// The resolved instant.
-    pub at: DateTime<Utc>,
+    pub at: jiff::Timestamp,
 
     /// The byte range the whole phrase occupied, keyword included.
     pub range: Range<usize>,
@@ -46,19 +47,19 @@ pub struct DateMatch {
 ///
 /// End of day: "due Friday" is satisfied any time on Friday, and a task that turns
 /// overdue at midnight on the day it is due would be wrong every time.
-const DUE_TIME: (u32, u32) = (23, 59);
+const DUE_TIME: (i8, i8) = (23, 59);
 
 /// When a date with no time of day means "start".
 ///
 /// Start of day, for the mirror-image reason: work on a task starting Monday can begin
 /// Monday morning.
-const START_TIME: (u32, u32) = (0, 0);
+const START_TIME: (i8, i8) = (0, 0);
 
 impl DateField {
     /// The time of day a date for this field means when none was written, as
     /// `(hour, minute)` local.
     #[must_use]
-    pub fn default_time(self) -> (u32, u32) {
+    pub fn default_time(self) -> (i8, i8) {
         match self {
             Self::Due => DUE_TIME,
             Self::Start => START_TIME,
@@ -74,11 +75,7 @@ impl DateField {
 /// `unwritten` is the [`Keyword`] a phrase has when no `due` or `start` was typed in front
 /// of it: [`Keyword::Absent`] in a sentence, [`Keyword::Given`] in a field that holds
 /// nothing but a date.
-pub fn find<Tz: TimeZone>(
-    words: &[Word],
-    now: &DateTime<Tz>,
-    unwritten: Keyword,
-) -> Vec<DateMatch> {
+pub fn find(words: &[Word], now: &ZonedDateTime, unwritten: Keyword) -> Vec<DateMatch> {
     let mut found = Vec::new();
     let mut index = 0;
 
@@ -143,14 +140,14 @@ fn keyword_at(words: &[Word], index: usize) -> Option<(DateField, usize)> {
 /// Match the longest known date phrase beginning at `index`.
 ///
 /// Returns the instant and how many words it consumed.
-fn phrase<Tz: TimeZone>(
+fn phrase(
     words: &[Word],
     index: usize,
-    now: &DateTime<Tz>,
+    now: &ZonedDateTime,
     field: DateField,
     keyword: Keyword,
-) -> Option<(DateTime<Utc>, usize)> {
-    let today = now.date_naive();
+) -> Option<(jiff::Timestamp, usize)> {
+    let today = now.date();
 
     // `start:monday` carries its value in the same word.
     if let Some(word) = words.get(index) {
@@ -189,11 +186,7 @@ fn phrase<Tz: TimeZone>(
 /// is a time, and resolving it to today at 23:59 put `in 30 hours` at 22:30 eighty-nine
 /// minutes away. Rounded down to the minute, which is all a written date can say, so the
 /// canonical line names it exactly. No trailing `at` is read: the count already says when.
-fn in_hours<Tz: TimeZone>(
-    words: &[Word],
-    index: usize,
-    now: &DateTime<Tz>,
-) -> Option<DateTime<Utc>> {
+fn in_hours(words: &[Word], index: usize, now: &ZonedDateTime) -> Option<jiff::Timestamp> {
     let [first, count, unit_word] = words.get(index..index + 3)? else {
         return None;
     };
@@ -202,26 +195,28 @@ fn in_hours<Tz: TimeZone>(
     }
     let hours: u32 = count.trimmed().parse().ok()?;
     let at = now
-        .with_timezone(&Utc)
-        .checked_add_signed(chrono::TimeDelta::try_hours(i64::from(hours))?)?;
-    at.with_second(0)?.with_nanosecond(0)
+        .timestamp()
+        .checked_add(SignedDuration::from_hours(i64::from(hours)))
+        .ok()?
+        .as_second();
+    jiff::Timestamp::from_second(at - at.rem_euclid(60)).ok()
 }
 
 /// Apply a trailing `at <time>`, or the field's default time of day.
-fn at_time<Tz: TimeZone>(
-    date: NaiveDate,
+fn at_time(
+    date: Date,
     field: DateField,
     words: &[Word],
     after: usize,
-    now: &DateTime<Tz>,
-) -> Option<DateTime<Utc>> {
+    now: &ZonedDateTime,
+) -> Option<jiff::Timestamp> {
     let (hour, minute) = time_at(words, after).unwrap_or(field.default_time());
-    let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
-    to_utc(date.and_time(time), now)
+    let time = Time::new(hour, minute, 0, 0).ok()?;
+    Some(to_utc(date.to_datetime(time), now))
 }
 
 /// Recognise `at 5pm`, `at 17:00`, `at 5:30pm`.
-fn time_at(words: &[Word], index: usize) -> Option<(u32, u32)> {
+fn time_at(words: &[Word], index: usize) -> Option<(i8, i8)> {
     if !words.get(index)?.is("at") {
         return None;
     }
@@ -229,7 +224,7 @@ fn time_at(words: &[Word], index: usize) -> Option<(u32, u32)> {
 }
 
 /// Parse a bare clock time.
-fn parse_clock(raw: &str) -> Option<(u32, u32)> {
+fn parse_clock(raw: &str) -> Option<(i8, i8)> {
     let (digits, suffix) = match raw.strip_suffix("am") {
         Some(rest) => (rest, Some(false)),
         None => match raw.strip_suffix("pm") {
@@ -254,27 +249,30 @@ fn parse_clock(raw: &str) -> Option<(u32, u32)> {
         Some(_) => hour,
         None => hour,
     };
-    (hour < 24).then_some((hour, minute))
+    if hour > 23 {
+        return None;
+    }
+    Some((i8::try_from(hour).ok()?, i8::try_from(minute).ok()?))
 }
 
 /// Resolve a date phrase given as already-lowercased words.
-fn simple_phrase(words: &[String], today: NaiveDate, keyword: Keyword) -> Option<NaiveDate> {
+fn simple_phrase(words: &[String], today: Date, keyword: Keyword) -> Option<Date> {
     let joined = words.join(" ");
     match joined.as_str() {
         "today" => return Some(today),
-        "tomorrow" => return today.checked_add_days(Days::new(1)),
-        "yesterday" => return today.checked_sub_days(Days::new(1)),
-        "next week" => return today.checked_add_days(Days::new(7)),
+        "tomorrow" => return today.tomorrow().ok(),
+        "yesterday" => return today.yesterday().ok(),
+        "next week" => return shift(today, Span::new().try_days(7)),
         "this week" | "later this week" => return end_of_week(today),
-        "last week" => return today.checked_sub_days(Days::new(7)),
-        "later next week" => return today.checked_add_days(Days::new(7)).and_then(end_of_week),
-        "next month" => return today.checked_add_months(Months::new(1)),
-        "last month" => return today.checked_sub_months(Months::new(1)),
-        "next year" => return today.checked_add_months(Months::new(12)),
-        "this weekend" | "next weekend" => return next_weekday(today, chrono::Weekday::Sat, true),
+        "last week" => return shift(today, Span::new().try_days(-7)),
+        "later next week" => return shift(today, Span::new().try_days(7)).and_then(end_of_week),
+        "next month" => return shift(today, Span::new().try_months(1)),
+        "last month" => return shift(today, Span::new().try_months(-1)),
+        "next year" => return shift(today, Span::new().try_months(12)),
+        "this weekend" | "next weekend" => return next_weekday(today, Weekday::Saturday, true),
         "eow" | "end of week" => return end_of_week(today),
-        "eom" | "end of month" => return end_of_month(today),
-        "eoy" | "end of year" => return NaiveDate::from_ymd_opt(today.year(), 12, 31),
+        "eom" | "end of month" => return Some(today.last_of_month()),
+        "eoy" | "end of year" => return Some(today.last_of_year()),
         _ => {}
     }
 
@@ -292,14 +290,12 @@ fn simple_phrase(words: &[String], today: NaiveDate, keyword: Keyword) -> Option
 
     // `in 3 days`, `in 2 weeks`
     if words.len() == 3 && words[0] == "in" {
-        let amount: u64 = words[1].parse().ok()?;
+        let amount: u32 = words[1].parse().ok()?;
         return match unit(&words[2])? {
-            Unit::Day => today.checked_add_days(Days::new(amount)),
-            Unit::Week => today.checked_add_days(Days::new(amount.checked_mul(7)?)),
-            Unit::Month => today.checked_add_months(Months::new(u32::try_from(amount).ok()?)),
-            Unit::Year => {
-                today.checked_add_months(Months::new(u32::try_from(amount).ok()?.checked_mul(12)?))
-            }
+            Unit::Day => shift(today, Span::new().try_days(amount)),
+            Unit::Week => shift(today, Span::new().try_weeks(amount)),
+            Unit::Month => shift(today, Span::new().try_months(amount)),
+            Unit::Year => shift(today, Span::new().try_years(amount)),
             // A time, not a date: `in_hours` reads it.
             Unit::Hour => None,
         };
@@ -387,29 +383,29 @@ pub fn unit(word: &str) -> Option<Unit> {
 /// A bare abbreviation is too often a word: `in the sun`, `the cat sat`, `get wed` each
 /// lost their last word and gained a due date. So, as with a date in digits alone
 /// ([`Keyword`]), only the full name is a weekday without the keyword.
-fn weekday(word: &str, keyword: Keyword) -> Option<chrono::Weekday> {
-    use chrono::Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+fn weekday(word: &str, keyword: Keyword) -> Option<Weekday> {
+    use Weekday::{Friday, Monday, Saturday, Sunday, Thursday, Tuesday, Wednesday};
     let full = match word {
-        "monday" => Some(Mon),
-        "tuesday" => Some(Tue),
-        "wednesday" => Some(Wed),
-        "thursday" => Some(Thu),
-        "friday" => Some(Fri),
-        "saturday" => Some(Sat),
-        "sunday" => Some(Sun),
+        "monday" => Some(Monday),
+        "tuesday" => Some(Tuesday),
+        "wednesday" => Some(Wednesday),
+        "thursday" => Some(Thursday),
+        "friday" => Some(Friday),
+        "saturday" => Some(Saturday),
+        "sunday" => Some(Sunday),
         _ => None,
     };
     if full.is_some() || keyword == Keyword::Absent {
         return full;
     }
     match word {
-        "mon" => Some(Mon),
-        "tue" | "tues" => Some(Tue),
-        "wed" => Some(Wed),
-        "thu" | "thur" | "thurs" => Some(Thu),
-        "fri" => Some(Fri),
-        "sat" => Some(Sat),
-        "sun" => Some(Sun),
+        "mon" => Some(Monday),
+        "tue" | "tues" => Some(Tuesday),
+        "wed" => Some(Wednesday),
+        "thu" | "thur" | "thurs" => Some(Thursday),
+        "fri" => Some(Friday),
+        "sat" => Some(Saturday),
+        "sun" => Some(Sunday),
         _ => None,
     }
 }
@@ -441,7 +437,7 @@ fn day_number(word: &str) -> Option<u32> {
 /// following Vikunja's own documentation, which gives `17/02/2021` as 17 February — not
 /// the American reading. cria used a US dialect here, so the same input meant different
 /// days in the two clients.
-fn literal_date(word: &str, today: NaiveDate, keyword: Keyword) -> Option<NaiveDate> {
+fn literal_date(word: &str, today: Date, keyword: Keyword) -> Option<Date> {
     let parts = date_parts(word)?;
     if !allowed(&parts, word.contains('.'), keyword) {
         return None;
@@ -505,7 +501,7 @@ fn date_parts(word: &str) -> Option<Vec<String>> {
 /// is 8 September in both clients rather than one day here and another there. The cost is
 /// that `YY/MM/DD` is only reached when the two readings ahead of it are impossible:
 /// `26/08/27` is 26 August 2027, not 27 August 2026.
-fn three_part_date(a: &str, b: &str, c: &str) -> Option<NaiveDate> {
+fn three_part_date(a: &str, b: &str, c: &str) -> Option<Date> {
     // A month by name pins itself. The two numbers around it can then only be the day and
     // the year, so there is nothing left to guess.
     if let Some(month) = month_name(b) {
@@ -530,7 +526,7 @@ fn three_part_date(a: &str, b: &str, c: &str) -> Option<NaiveDate> {
 /// A date with no year: `27/08`, `8/27`, `27aug`, `aug27`.
 ///
 /// Resolved into the coming twelve months, the same as the spaced `feb 17`.
-fn two_part_date(a: &str, b: &str, today: NaiveDate) -> Option<NaiveDate> {
+fn two_part_date(a: &str, b: &str, today: Date) -> Option<Date> {
     if let Some(month) = month_name(a) {
         return on_or_after(today, month, number(b)?);
     }
@@ -590,8 +586,13 @@ fn year_of(text: &str) -> Option<i32> {
 ///
 /// Takes `Option`s so a reading can be tried and discarded without the `?` on one part
 /// abandoning the readings that come after it.
-fn ymd(year: Option<i32>, month: Option<u32>, day: Option<u32>) -> Option<NaiveDate> {
-    NaiveDate::from_ymd_opt(year?, month?, day?)
+fn ymd(year: Option<i32>, month: Option<u32>, day: Option<u32>) -> Option<Date> {
+    Date::new(
+        i16::try_from(year?).ok()?,
+        i8::try_from(month?).ok()?,
+        i8::try_from(day?).ok()?,
+    )
+    .ok()
 }
 
 /// A month written out: `jan` through `dec`, `sept`, or the full name.
@@ -625,77 +626,53 @@ fn month_name(text: &str) -> Option<u32> {
 /// Usually this year or next, but 29 February can be up to eight years away (2096 to
 /// 2104), and asking only this year was why `due feb 29` in 2026 was not a date at all.
 /// A day no year has, `feb 30`, is still none.
-fn on_or_after(today: NaiveDate, month: u32, day: u32) -> Option<NaiveDate> {
+fn on_or_after(today: Date, month: u32, day: u32) -> Option<Date> {
     (today.year()..=today.year().checked_add(8)?)
-        .filter_map(|year| NaiveDate::from_ymd_opt(year, month, day))
+        .filter_map(|year| ymd(Some(i32::from(year)), Some(month), Some(day)))
         .find(|date| *date >= today)
 }
 
 /// The coming `target` weekday. `include_today` decides whether today counts.
-fn next_weekday(
-    today: NaiveDate,
-    target: chrono::Weekday,
-    include_today: bool,
-) -> Option<NaiveDate> {
-    let current = today.weekday().num_days_from_monday();
-    let wanted = target.num_days_from_monday();
-    let mut ahead = (wanted + 7 - current) % 7;
-    if ahead == 0 && !include_today {
-        ahead = 7;
-    }
-    today.checked_add_days(Days::new(u64::from(ahead)))
+fn next_weekday(today: Date, target: Weekday, include_today: bool) -> Option<Date> {
+    let ahead = match target.since(today.weekday()) {
+        0 if !include_today => 7,
+        days => days,
+    };
+    shift(today, Span::new().try_days(ahead))
 }
 
 /// The most recent `target` weekday before today.
-fn previous_weekday(today: NaiveDate, target: chrono::Weekday) -> Option<NaiveDate> {
-    let current = today.weekday().num_days_from_monday();
-    let wanted = target.num_days_from_monday();
-    let mut behind = (current + 7 - wanted) % 7;
-    if behind == 0 {
-        behind = 7;
-    }
-    today.checked_sub_days(Days::new(u64::from(behind)))
+fn previous_weekday(today: Date, target: Weekday) -> Option<Date> {
+    let behind = match today.weekday().since(target) {
+        0 => 7,
+        days => days,
+    };
+    shift(today, Span::new().try_days(-behind))
 }
 
 /// The Sunday ending the current week.
-fn end_of_week(today: NaiveDate) -> Option<NaiveDate> {
-    next_weekday(today, chrono::Weekday::Sun, true)
+fn end_of_week(today: Date) -> Option<Date> {
+    next_weekday(today, Weekday::Sunday, true)
 }
 
-/// The last day of the current month.
-fn end_of_month(today: NaiveDate) -> Option<NaiveDate> {
-    let first_next = today.with_day(1)?.checked_add_months(Months::new(1))?;
-    first_next.checked_sub_days(Days::new(1))
+/// `today` moved by `span`, if there is such a day. A month that is too short gives its
+/// last day.
+fn shift(today: Date, span: Result<Span, jiff::Error>) -> Option<Date> {
+    today.checked_add(span.ok()?).ok()
 }
 
-/// Interpret a naive local datetime in the caller's timezone and convert to UTC.
+/// Interpret a wall-clock time in the caller's timezone and convert to UTC.
 ///
-/// The step cria skips. During a daylight-saving spring-forward the wall clock time may
-/// not exist; the later reading is the useful one, since it is the first real instant at
-/// or after what the user asked for.
-fn to_utc<Tz: TimeZone>(naive: chrono::NaiveDateTime, now: &DateTime<Tz>) -> Option<DateTime<Utc>> {
-    let zone = now.timezone();
-    match zone.from_local_datetime(&naive) {
-        chrono::LocalResult::Single(dt) => Some(dt.with_timezone(&Utc)),
-        // The earlier instant, compared rather than taken from the first slot: chrono's
-        // own POSIX-rule code, which `chrono::Local` uses for any date past the last
-        // transition in the zone file, returns the later instant first.
-        chrono::LocalResult::Ambiguous(a, b) => {
-            Some(a.with_timezone(&Utc).min(b.with_timezone(&Utc)))
-        }
-        chrono::LocalResult::None => {
-            // The hour was skipped. Step forward until a real instant appears, carrying
-            // into the next day: wrapping the hour alone turned a skipped 23:30 into
-            // 00:30 on the same day.
-            for extra in 1..=4 {
-                let shifted = naive.checked_add_signed(chrono::TimeDelta::try_hours(extra)?)?;
-                if let chrono::LocalResult::Single(dt) = zone.from_local_datetime(&shifted) {
-                    return Some(dt.with_timezone(&Utc));
-                }
-            }
-            None
-        }
-    }
+/// The step cria skips. Where a daylight-saving change skips the time, `jiff` gives the
+/// first real reading after it; where the change repeats it, the earlier of the two.
+///
+/// The only failure is a date past the last one `jiff` holds, in the final hours of the
+/// year 9999. That becomes the limit itself, which [`super::date_refusal`] turns down by
+/// name; dropping it would leave the phrase in the title with nothing said.
+fn to_utc(wall: DateTime, now: &ZonedDateTime) -> jiff::Timestamp {
+    now.time_zone()
+        .to_timestamp(wall)
+        .unwrap_or(jiff::Timestamp::MAX)
 }
 
 #[cfg(test)]
@@ -703,15 +680,13 @@ fn to_utc<Tz: TimeZone>(naive: chrono::NaiveDateTime, now: &DateTime<Tz>) -> Opt
 mod tests {
     use super::*;
     use crate::quickadd::words::split;
-    use chrono::FixedOffset;
 
     /// A fixed "now" so these tests do not depend on the clock or the machine's zone.
     ///
     /// Wednesday 2026-08-26, 10:00, in a zone five hours behind UTC.
-    fn now() -> DateTime<FixedOffset> {
-        FixedOffset::west_opt(5 * 3600)
-            .unwrap()
-            .with_ymd_and_hms(2026, 8, 26, 10, 0, 0)
+    fn now() -> jiff::ZonedDateTime {
+        "2026-08-26T10:00:00-05:00[-05:00]"
+            .parse::<jiff::ZonedDateTime>()
             .unwrap()
     }
 
@@ -726,8 +701,8 @@ mod tests {
         let matched = resolve(input).expect("a date should be found in {input}");
         matched
             .at
-            .with_timezone(&now().timezone())
-            .format("%Y-%m-%d %H:%M")
+            .to_zoned_datetime(now().time_zone().clone())
+            .strftime("%Y-%m-%d %H:%M")
             .to_string()
     }
 
@@ -736,7 +711,7 @@ mod tests {
         // The bug in cria: it produces 2026-08-26T23:59Z, which is 18:59 local -- the
         // task turns overdue five hours early, every day.
         let matched = resolve("due today").unwrap();
-        assert_eq!(matched.at.to_rfc3339(), "2026-08-27T04:59:00+00:00");
+        assert_eq!(matched.at.to_string(), "2026-08-27T04:59:00Z");
         assert_eq!(local("due today"), "2026-08-26 23:59");
     }
 
@@ -875,7 +850,7 @@ mod tests {
             "p3", "v1.2.3", "covid-19", "separate", "3rd", "2026", "13/13/26",
         ] {
             assert!(
-                literal_date(word, now().date_naive(), Keyword::Given).is_none(),
+                literal_date(word, now().date(), Keyword::Given).is_none(),
                 "{word} was read as a date"
             );
         }
@@ -925,8 +900,8 @@ mod tests {
         assert_eq!(
             matches[0]
                 .at
-                .with_timezone(&now().timezone())
-                .format("%Y-%m-%d %H:%M")
+                .to_zoned_datetime(now().time_zone().clone())
+                .strftime("%Y-%m-%d %H:%M")
                 .to_string(),
             "2026-08-31 00:00"
         );
@@ -954,14 +929,14 @@ mod tests {
 
     #[test]
     fn end_of_month_handles_february() {
-        let feb = NaiveDate::from_ymd_opt(2028, 2, 10).unwrap();
+        let feb = jiff::civil::date(2028, 2, 10);
         assert_eq!(
-            end_of_month(feb),
-            NaiveDate::from_ymd_opt(2028, 2, 29),
+            feb.last_of_month(),
+            jiff::civil::date(2028, 2, 29),
             "2028 is a leap year"
         );
-        let dec = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
-        assert_eq!(end_of_month(dec), NaiveDate::from_ymd_opt(2026, 12, 31));
+        let dec = jiff::civil::date(2026, 12, 10);
+        assert_eq!(dec.last_of_month(), jiff::civil::date(2026, 12, 31));
     }
 
     #[test]
@@ -979,26 +954,39 @@ mod tests {
     /// that returns the day asked for however wrong the stored instant is, which is why
     /// the tests above could not see this.
     ///
-    /// These cover the parser, not the wiring. `find` was always generic over the zone,
-    /// so handed a `chrono_tz` zone it passed these before BUG-20 was fixed; what was
-    /// wrong was the fixed-offset clock the runtime passed it. `tests/zone.rs` proves the
-    /// wiring, through `Zone::Local`.
+    /// These cover the parser, not the wiring. Handed a real zone it passed these before
+    /// BUG-20 was fixed; what was wrong was the fixed-offset clock the runtime passed it.
+    /// `tests/zone.rs` proves the wiring, through the machine's own zone.
     mod across_dst {
         use super::*;
-        use chrono_tz::America::{Havana, New_York};
-        use chrono_tz::Tz;
+        use crate::quickadd::new_york;
+        use jiff::tz::TimeZone;
+
+        /// Cuba changes at midnight local time; Greenland on the EU's date, late the
+        /// evening before. POSIX rules, so no zone database is needed.
+        fn havana() -> TimeZone {
+            TimeZone::posix("CST5CDT,M3.2.0/0,M11.1.0/1").unwrap()
+        }
+
+        fn nuuk() -> TimeZone {
+            TimeZone::posix("<-02>2<-01>,M3.5.0/-1,M10.5.0/0").unwrap()
+        }
 
         /// Friday 2027-01-15, 10:00 in New York: EST, -05:00.
-        fn in_winter() -> DateTime<Tz> {
-            New_York.with_ymd_and_hms(2027, 1, 15, 10, 0, 0).unwrap()
+        fn in_winter() -> ZonedDateTime {
+            jiff::civil::datetime(2027, 1, 15, 10, 0, 0, 0)
+                .to_zoned_datetime(new_york())
+                .unwrap()
         }
 
         /// Wednesday 2026-08-26, 10:00 in New York: EDT, -04:00.
-        fn in_summer() -> DateTime<Tz> {
-            New_York.with_ymd_and_hms(2026, 8, 26, 10, 0, 0).unwrap()
+        fn in_summer() -> ZonedDateTime {
+            jiff::civil::datetime(2026, 8, 26, 10, 0, 0, 0)
+                .to_zoned_datetime(new_york())
+                .unwrap()
         }
 
-        fn at<T: TimeZone>(input: &str, now: &DateTime<T>) -> DateTime<Utc> {
+        fn at(input: &str, now: &ZonedDateTime) -> jiff::Timestamp {
             find(&split(input), now, Keyword::Absent)
                 .into_iter()
                 .next()
@@ -1007,10 +995,10 @@ mod tests {
         }
 
         /// What New York's wall clock reads at the matched instant.
-        fn shown<T: TimeZone>(input: &str, now: &DateTime<T>) -> String {
+        fn shown(input: &str, now: &ZonedDateTime) -> String {
             at(input, now)
-                .with_timezone(&New_York)
-                .format("%Y-%m-%d %H:%M")
+                .to_zoned_datetime(new_york())
+                .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         }
 
@@ -1019,8 +1007,8 @@ mod tests {
             // With winter's offset frozen this was 2027-07-05 00:59: a day late.
             assert_eq!(shown("due 2027-07-04", &in_winter()), "2027-07-04 23:59");
             assert_eq!(
-                at("due 2027-07-04", &in_winter()).to_rfc3339(),
-                "2027-07-05T03:59:00+00:00",
+                at("due 2027-07-04", &in_winter()).to_string(),
+                "2027-07-05T03:59:00Z",
             );
         }
 
@@ -1029,8 +1017,8 @@ mod tests {
             // Frozen: 2027-02-24 22:59, the right day by luck and an hour early.
             assert_eq!(shown("due 2027-02-24", &in_summer()), "2027-02-24 23:59");
             assert_eq!(
-                at("due 2027-02-24", &in_summer()).to_rfc3339(),
-                "2027-02-25T04:59:00+00:00",
+                at("due 2027-02-24", &in_summer()).to_string(),
+                "2027-02-25T04:59:00Z",
             );
         }
 
@@ -1039,8 +1027,8 @@ mod tests {
             // Frozen: 2027-07-04 01:00, the right day by luck and an hour late.
             assert_eq!(shown("start 2027-07-04", &in_winter()), "2027-07-04 00:00");
             assert_eq!(
-                at("start 2027-07-04", &in_winter()).to_rfc3339(),
-                "2027-07-04T04:00:00+00:00",
+                at("start 2027-07-04", &in_winter()).to_string(),
+                "2027-07-04T04:00:00Z",
             );
         }
 
@@ -1049,8 +1037,8 @@ mod tests {
             // With summer's offset frozen this was 2027-02-23 23:00: a day early.
             assert_eq!(shown("start 2027-02-24", &in_summer()), "2027-02-24 00:00");
             assert_eq!(
-                at("start 2027-02-24", &in_summer()).to_rfc3339(),
-                "2027-02-24T05:00:00+00:00",
+                at("start 2027-02-24", &in_summer()).to_string(),
+                "2027-02-24T05:00:00Z",
             );
         }
 
@@ -1060,10 +1048,13 @@ mod tests {
             // winter `now` reduced to its offset. Rendered at -04:00, the offset New York
             // is on that day, the July date comes out as the 5th. This pins why
             // `runtime::now()` must not be a fixed offset; nobody wants this result.
-            let in_force = FixedOffset::west_opt(4 * 3600).unwrap();
-            let frozen = crate::zone::pinned(in_winter().fixed_offset());
-            let day =
-                |at: DateTime<Utc>| at.with_timezone(&in_force).format("%Y-%m-%d").to_string();
+            let in_force = jiff::tz::offset(-4).to_time_zone();
+            let frozen = in_winter().with_time_zone(jiff::tz::offset(-5).to_time_zone());
+            let day = |at: jiff::Timestamp| {
+                at.to_zoned_datetime(in_force.clone())
+                    .strftime("%Y-%m-%d")
+                    .to_string()
+            };
 
             assert_eq!(day(at("due 2027-07-04", &frozen)), "2027-07-05");
             assert_eq!(
@@ -1088,11 +1079,13 @@ mod tests {
             // Cuba springs forward at midnight, so START_TIME itself does not exist on
             // that day: 2027-03-14 00:00 CST becomes 01:00 CDT. Typed in summer, so a
             // frozen -04:00 would have put it at 23:00 on the 13th.
-            let now = Havana.with_ymd_and_hms(2026, 8, 26, 10, 0, 0).unwrap();
+            let now = jiff::civil::datetime(2026, 8, 26, 10, 0, 0, 0)
+                .to_zoned_datetime(havana())
+                .unwrap();
             assert_eq!(
                 at("start 2027-03-14", &now)
-                    .with_timezone(&Havana)
-                    .format("%Y-%m-%d %H:%M")
+                    .to_zoned_datetime(havana())
+                    .strftime("%Y-%m-%d %H:%M")
                     .to_string(),
                 "2027-03-14 01:00"
             );
@@ -1103,22 +1096,20 @@ mod tests {
             // Nuuk keeps the EU rule at -02:00, so it springs forward at 01:00Z: Saturday
             // 2027-03-27 23:00 jumps to Sunday 00:00, and 23:30 never happens. Stepping
             // the hour forward wrapped it to 00:30 on the *same* day, a day early.
-            use chrono_tz::America::Nuuk;
-            let naive = NaiveDate::from_ymd_opt(2027, 3, 27)
-                .unwrap()
-                .and_hms_opt(23, 30, 0)
-                .unwrap();
+            let skipped = jiff::civil::date(2027, 3, 27).at(23, 30, 0, 0);
             assert!(
-                matches!(Nuuk.from_local_datetime(&naive), chrono::LocalResult::None),
+                nuuk().to_ambiguous_timestamp(skipped).is_ambiguous(),
                 "the premise: 23:30 is skipped in Nuuk that night"
             );
 
-            let now = Nuuk.with_ymd_and_hms(2027, 1, 15, 10, 0, 0).unwrap();
+            let now = jiff::civil::datetime(2027, 1, 15, 10, 0, 0, 0)
+                .to_zoned_datetime(nuuk())
+                .unwrap();
             let due = at("due 2027-03-27 at 23:30", &now);
-            assert_eq!(due.to_rfc3339(), "2027-03-28T01:30:00+00:00");
+            assert_eq!(due.to_string(), "2027-03-28T01:30:00Z");
             assert_eq!(
-                due.with_timezone(&Nuuk)
-                    .format("%Y-%m-%d %H:%M %:z")
+                due.to_zoned_datetime(nuuk())
+                    .strftime("%Y-%m-%d %H:%M %:z")
                     .to_string(),
                 "2027-03-28 00:30 -01:00"
             );
@@ -1129,8 +1120,8 @@ mod tests {
             // 2027-11-07 01:30 happens twice in New York: first at EDT, then at EST.
             // Typed in winter, so a frozen -05:00 would have taken the later one.
             assert_eq!(
-                at("due 2027-11-07 at 1:30am", &in_winter()).to_rfc3339(),
-                "2027-11-07T05:30:00+00:00",
+                at("due 2027-11-07 at 1:30am", &in_winter()).to_string(),
+                "2027-11-07T05:30:00Z",
             );
         }
     }

@@ -7,12 +7,13 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use tui_do_api::models::{ProjectId, ReminderRelation, Task, TaskId, TaskReminder, User};
 
 use super::labels::{attach_label, attach_server_label, labels_for_tasks};
-use super::sql::{escape_like, group_by_task, instant, joined_user, keep_ids, stamp, upsert_user};
+use super::sql::{
+    escape_like, group_by_task, instant, joined_user, keep_ids, rfc3339, stamp, upsert_user,
+};
 use super::Store;
 use crate::error::Result;
 
@@ -62,7 +63,7 @@ pub struct ServerApply {
     /// The pull saw these and chose not to store them, so the watermark must not move
     /// past them or no incremental pull will ever ask for them again. See
     /// [`crate::sync::Sync::pull_with`].
-    pub oldest_skipped: Option<DateTime<Utc>>,
+    pub oldest_skipped: Option<jiff::Timestamp>,
 }
 
 /// How many tasks sit in one place, split by whether they are finished.
@@ -179,7 +180,7 @@ impl Store {
     /// [`crate::CoreError::Store`] on any SQL failure. The whole batch is one
     /// transaction, so a partial page never lands.
     pub async fn upsert_tasks(&self, tasks: Vec<Task>) -> Result<usize> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             for task in &tasks {
                 upsert_task(tx, task, now)?;
@@ -336,7 +337,7 @@ impl Store {
     /// # Errors
     /// [`crate::CoreError::Store`] on any SQL failure.
     pub async fn upsert_tasks_from_server(&self, tasks: Vec<Task>) -> Result<ServerApply> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             let mut applied = ServerApply::default();
             let mut is_pending = tx.prepare(
@@ -443,7 +444,7 @@ pub(super) fn read_task(connection: &Connection, id: TaskId) -> Result<Option<Ta
 }
 
 /// Write one task and its links.
-pub(super) fn upsert_task(tx: &Transaction<'_>, task: &Task, now: DateTime<Utc>) -> Result<()> {
+pub(super) fn upsert_task(tx: &Transaction<'_>, task: &Task, now: jiff::Timestamp) -> Result<()> {
     write_task(tx, task, now, Source::Local)
 }
 
@@ -454,7 +455,7 @@ pub(super) fn upsert_task(tx: &Transaction<'_>, task: &Task, now: DateTime<Utc>)
 pub(super) fn upsert_server_task(
     tx: &Transaction<'_>,
     task: &Task,
-    now: DateTime<Utc>,
+    now: jiff::Timestamp,
 ) -> Result<()> {
     write_task(tx, task, now, Source::Server)
 }
@@ -468,7 +469,12 @@ enum Source {
     Server,
 }
 
-fn write_task(tx: &Transaction<'_>, task: &Task, now: DateTime<Utc>, source: Source) -> Result<()> {
+fn write_task(
+    tx: &Transaction<'_>,
+    task: &Task,
+    now: jiff::Timestamp,
+    source: Source,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO tasks (
             id, project_id, title, description, done, done_at, priority, percent_done,
@@ -517,7 +523,7 @@ fn write_task(tx: &Transaction<'_>, task: &Task, now: DateTime<Utc>, source: Sou
             task.created_by.as_ref().map_or(0, |u| u.id.get()),
             stamp(task.created.get()),
             stamp(task.updated.get()),
-            now.to_rfc3339(),
+            rfc3339(now),
             task.cover_image_attachment_id.get(),
         ],
     )?;
@@ -853,12 +859,8 @@ mod tests {
         }
     }
 
-    fn at(text: &str) -> Option<DateTime<Utc>> {
-        Some(
-            DateTime::parse_from_rfc3339(text)
-                .unwrap()
-                .with_timezone(&Utc),
-        )
+    fn at(text: &str) -> Option<jiff::Timestamp> {
+        Some(text.parse::<jiff::Timestamp>().unwrap())
     }
 
     #[tokio::test]

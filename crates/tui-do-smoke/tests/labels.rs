@@ -9,7 +9,6 @@
 // A test reports failure by panicking.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use chrono::{TimeZone, Utc};
 use crossterm::event::KeyCode;
 use serde_json::json;
 use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskId};
@@ -22,10 +21,10 @@ const API: &str = "/api/v1";
 /// The id the server hands out, which is deliberately nothing like the provisional `-1`.
 const ASSIGNED: i64 = 41;
 
-fn now() -> chrono::DateTime<chrono::FixedOffset> {
-    Utc.with_ymd_and_hms(2026, 8, 30, 12, 0, 0)
+fn now() -> jiff::ZonedDateTime {
+    "2026-08-30T12:00:00+00:00[UTC]"
+        .parse::<jiff::ZonedDateTime>()
         .unwrap()
-        .fixed_offset()
 }
 
 /// A harness whose store already holds one project and one task, as a pull would leave it.

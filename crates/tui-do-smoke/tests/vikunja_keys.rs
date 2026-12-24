@@ -17,7 +17,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use chrono::{NaiveDate, TimeZone, Utc};
 use crossterm::event::KeyCode;
 use tui_do_core::models::{Project, ProjectId, Task, TaskId};
 use tui_do_core::SyncEvent;
@@ -28,10 +27,10 @@ use wiremock::matchers::{method, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 /// 2026-08-31 12:00 UTC, so `tomorrow` is 2026-09-01 at offset zero.
-fn now() -> chrono::DateTime<chrono::FixedOffset> {
-    Utc.with_ymd_and_hms(2026, 8, 31, 12, 0, 0)
+fn now() -> jiff::ZonedDateTime {
+    "2026-08-31T12:00:00+00:00[UTC]"
+        .parse::<jiff::ZonedDateTime>()
         .unwrap()
-        .fixed_offset()
 }
 
 /// What the fake server holds: tasks by id, as the JSON it last accepted.
@@ -280,8 +279,8 @@ async fn d_opens_the_due_prompt_and_sets_the_due_date() {
     let task = stored(&harness, 1).await.unwrap();
     let due = task.due_date.get().expect("a due date in the store");
     assert_eq!(
-        due.date_naive(),
-        NaiveDate::from_ymd_opt(2026, 9, 1).unwrap()
+        due.to_zoned_datetime(jiff::tz::TimeZone::UTC).date(),
+        jiff::civil::date(2026, 9, 1)
     );
     assert!(!task.done);
     no_failures(&harness);

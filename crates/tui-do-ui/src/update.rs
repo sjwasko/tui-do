@@ -5,7 +5,6 @@
 //! cannot touch a store — every one of those arrives as a [`Msg`] and leaves as an
 //! [`Effect`]. That is what keeps the render loop from ever blocking.
 
-use chrono::{DateTime, Utc};
 use tui_do_core::config::{QuickAction, QuickActionKind};
 use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskId, User};
 use tui_do_core::quickadd;
@@ -458,7 +457,7 @@ fn on_sync(model: &mut Model, event: SyncEvent) -> Vec<Effect> {
         }
         SyncEvent::Finished(report) => {
             model.status.sync = SyncStatus::Idle;
-            model.status.last_sync = Some(model.now);
+            model.status.last_sync = Some(model.now.clone());
             model.status.queued = report.push.deferred;
             reload_everything(model)
         }
@@ -787,12 +786,12 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
                 // advances its due date instead of marking it done, so the reload after
                 // the push is what makes that case true rather than this line.
                 after.done_at = if after.done {
-                    Some(model.now.with_timezone(&Utc)).into()
+                    Some(model.now.timestamp()).into()
                 } else {
                     None.into()
                 };
                 let text = if after.done { "Done" } else { "Not done" };
-                let back = undo_of_done(task, &after, model.now.with_timezone(&Utc));
+                let back = undo_of_done(task, &after, model.now.timestamp());
                 let mutation = Mutation::UpdateTask {
                     before: Box::new(task.clone()),
                     after: Box::new(after),
@@ -964,7 +963,7 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
                     Mutation::UpdateTask { before, after }
                         if after.done && !before.done && before.repeats() =>
                     {
-                        Some(undo_of_done(before, after, model.now.with_timezone(&Utc)))
+                        Some(undo_of_done(before, after, model.now.timestamp()))
                     }
                     other => other.inverse(),
                 };
@@ -1301,11 +1300,7 @@ impl QuickAdd {
     /// leaves nothing behind, so `*needs review` was saved as `review`. Returns the line
     /// read that way, which is what the task now is, for a caller that says it back or
     /// checks it against the server's limits.
-    pub fn keep_unknown_labels<Tz: chrono::TimeZone>(
-        &mut self,
-        text: &str,
-        now: &DateTime<Tz>,
-    ) -> quickadd::Parsed {
+    pub fn keep_unknown_labels(&mut self, text: &str, now: &ZonedTime) -> quickadd::Parsed {
         let parsed = quickadd::parse_keeping(text, now, &self.unknown_labels);
         self.task.title.clone_from(&parsed.title);
         parsed
@@ -1328,10 +1323,10 @@ impl QuickAdd {
     /// As [`Self::keep_unknown_labels`], for unknown users too: every name left off keeps
     /// its words in the title, as typed. `call @mom about rent` with no user `mom` was
     /// saved as `call about rent`.
-    pub fn keep_left_off<Tz: chrono::TimeZone>(
+    pub fn keep_left_off(
         &mut self,
         text: &str,
-        now: &DateTime<Tz>,
+        now: &ZonedTime,
         creating_labels: bool,
     ) -> quickadd::Parsed {
         let parsed = quickadd::parse_kept(text, now, self.left_off(creating_labels));
@@ -1519,7 +1514,7 @@ fn set_due(model: &mut Model, task: TaskId, due: &Prefilled) -> Vec<Effect> {
             }
         }
     };
-    let now = model.now;
+    let now = model.now.clone();
     change_task(
         model,
         task,
@@ -1528,11 +1523,11 @@ fn set_due(model: &mut Model, task: TaskId, due: &Prefilled) -> Vec<Effect> {
             // task you have been carrying is a real thing to want. It is *loud*, though:
             // `2024` where `2026` was meant is a typo the toast would otherwise confirm
             // as though it were what the user asked for.
-            Some(due) if due < now => Toast::warning(format!(
+            Some(due) if due < now.timestamp() => Toast::warning(format!(
                 "Due {} — that date has passed",
-                rows::relative_date(Some(due), now)
+                rows::relative_date(Some(due), &now)
             )),
-            Some(due) => Toast::info(format!("Due {}", rows::relative_date(Some(due), now))),
+            Some(due) => Toast::info(format!("Due {}", rows::relative_date(Some(due), &now))),
             None => Toast::info("Due date cleared".to_string()),
         },
         |task| task.due_date = parsed.into(),
@@ -2118,10 +2113,10 @@ fn apply_edit(model: &mut Model, draft: EditDraft, unknown: Unknown) -> Vec<Effe
     let day = |task: &Task| {
         task.due_date
             .get()
-            .map(|due| due.with_timezone(&model.now.timezone()).date_naive())
+            .map(|due| due.to_zoned_datetime(model.now.time_zone().clone()).date())
     };
     let backdated = (day(&after) != day(&before))
-        .then(|| past_due_note(after.due_date.get(), model.now))
+        .then(|| past_due_note(after.due_date.get(), &model.now))
         .flatten();
 
     if after != before {
@@ -2256,7 +2251,7 @@ fn add_task(model: &mut Model, text: &str, unknown: Unknown) -> Vec<Effect> {
     // Read before the task is moved into the mutation. A bare date in quick-add is the
     // easiest of the three ways to set one by accident, because nothing was aimed at a
     // date field -- the text simply had a date in it.
-    let backdated = past_due_note(built.task.due_date.get(), model.now);
+    let backdated = past_due_note(built.task.due_date.get(), &model.now);
     let mut effects = edit(
         model,
         Mutation::CreateTask {
@@ -2356,8 +2351,8 @@ pub(crate) fn resolve_project(projects: &[Project], spec: &str) -> Option<Projec
 /// Here rather than at each call site because there are three ways to set a due date —
 /// `d`, the edit form and quick-add — and only `d` said it. The other two answered
 /// "Saved" and "Added", which is the quiet confirmation this rule exists to prevent.
-pub fn past_due_note(due: Option<DateTime<Utc>>, now: ZonedTime) -> Option<String> {
-    let due = due.filter(|due| *due < now)?;
+pub fn past_due_note(due: Option<jiff::Timestamp>, now: &ZonedTime) -> Option<String> {
+    let due = due.filter(|due| *due < now.timestamp())?;
     // The date in parentheses rather than leading, because this is appended to a message
     // that already has a subject: "Saved — that date has passed (due Aug 27, 24)". `d`
     // keeps its own phrasing, where the date *is* the subject and leads.
@@ -2558,7 +2553,7 @@ fn edit_undoing(model: &mut Model, mutation: Mutation, back: Option<Mutation>) -
 /// makes putting them back the user's change, and the merge sends the old ones. The moved
 /// value is a prediction and only has to differ from the old one: it is never sent by the
 /// undo, which sends `after`. Reminders move too and are not restored.
-fn undo_of_done(before: &Task, after: &Task, now: DateTime<Utc>) -> Mutation {
+fn undo_of_done(before: &Task, after: &Task, now: jiff::Timestamp) -> Mutation {
     let mut moved = after.clone();
     if after.done && !before.done && before.repeats() {
         for date in [
@@ -2599,17 +2594,20 @@ fn redo_of(mutation: Mutation) -> Mutation {
 
 /// Roughly where marking `task` done moves a date of its `at`: a month on, an interval on
 /// from now, or an interval on from `at`, by its repeat mode. Never `at` itself.
-fn moved_on(at: DateTime<Utc>, task: &Task, now: DateTime<Utc>) -> DateTime<Utc> {
+fn moved_on(at: jiff::Timestamp, task: &Task, now: jiff::Timestamp) -> jiff::Timestamp {
     use tui_do_core::models::RepeatMode;
-    let interval = chrono::Duration::seconds(task.repeat_after.max(1));
+    let interval = jiff::SignedDuration::from_secs(task.repeat_after.max(1));
     let moved = match task.repeat_mode {
-        RepeatMode::Monthly => at.checked_add_months(chrono::Months::new(1)),
-        RepeatMode::FromCurrentDate => now.checked_add_signed(interval),
-        RepeatMode::AfterAmount | RepeatMode::Unknown(_) => at.checked_add_signed(interval),
+        RepeatMode::Monthly => at
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .checked_add(jiff::Span::new().months(1))
+            .map(|moved| moved.timestamp()),
+        RepeatMode::FromCurrentDate => now.checked_add(interval),
+        RepeatMode::AfterAmount | RepeatMode::Unknown(_) => at.checked_add(interval),
     };
     match moved {
-        Some(moved) if moved != at => moved,
-        _ => at + chrono::Duration::seconds(1),
+        Ok(moved) if moved != at => moved,
+        _ => at - jiff::SignedDuration::from_secs(1),
     }
 }
 
@@ -3189,6 +3187,6 @@ fn row_context(model: &Model) -> rows::RowContext<'_> {
     rows::RowContext {
         projects: &model.data.projects,
         theme: model.theme,
-        now: model.now,
+        now: &model.now,
     }
 }
