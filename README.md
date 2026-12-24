@@ -19,7 +19,7 @@ queues it through the same offline-safe outbox the interface uses. Give your age
 [`skills/tui-do/SKILL.md`](skills/tui-do/SKILL.md) and it knows how; see
 [For agents](#for-agents).
 
-> **Status: 1.2.** `v1.2.2` is published and is what the commands below install. Everything
+> **Status: 1.2.** `v1.2.3` is published and is what the commands below install. Everything
 > documented here works and is used daily against a real Vikunja;
 > [what's planned](#whats-planned--coming) is set out rather than left to be discovered.
 
@@ -87,7 +87,7 @@ Raspberry Pi 5), Ubuntu 24.04 (Raspberry Pi 4 Model B). Your results may vary on
 releases and distributions.
 
 ```sh
-tag=v1.2.2
+tag=v1.2.3
 arch=$(uname -m)          # x86_64 or aarch64
 base=https://github.com/sjwasko/tui-do/releases/download/$tag
 
@@ -624,7 +624,7 @@ For Claude Code, install it as a personal skill, available in every project:
 
 ```sh
 mkdir -p ~/.claude/skills/tui-do
-curl -fsSL https://raw.githubusercontent.com/sjwasko/tui-do/v1.2.2/skills/tui-do/SKILL.md -o ~/.claude/skills/tui-do/SKILL.md
+curl -fsSL https://raw.githubusercontent.com/sjwasko/tui-do/v1.2.3/skills/tui-do/SKILL.md -o ~/.claude/skills/tui-do/SKILL.md
 ```
 
 For an agent that reads `AGENTS.md` instead, save the file anywhere and add one line to the

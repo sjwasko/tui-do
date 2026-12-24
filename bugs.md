@@ -2436,7 +2436,8 @@ log shows `musl-tools_1.2.5-3build1_amd64v3.deb`.
 
 **The fix:** the x86-64 leg builds on `ubuntu-24.04`, and `scripts/check-baseline-cpu.sh`
 runs the result on an emulated processor without AVX before it is published. The check fails
-v1.2.2 and passes v1.0.2. **Not proven until the next tag:** the workflow itself has not run.
+v1.2.2 and passes v1.0.2. **Proven by v1.2.3:** its
+published download runs on the machine where v1.2.2 stopped with "Illegal instruction".
 
 ## Minor
 
