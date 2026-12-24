@@ -182,6 +182,13 @@ listing did not mention, so a server that quietly omitted done tasks would erase
 user's entire completed history in one pass. `tests/live.rs` asserts it differentially,
 and reports "inconclusive" rather than passing quietly if dev holds no done tasks.
 
+**A listing says nothing about comments unless asked, and may refuse to be asked.** Measured
+2026-12-24. `expand=comments` gives each task's first 50, in no order; `expand=comment_count`
+says how many there are, and the pull fetches the thread when it got fewer. Vikunja 1.0 and
+2.0 answer 200 with neither. 2.8 answers **401 for the whole listing** when the token lacks
+`tasks_comments`, so the pull asks again without them. Adding or deleting a comment moves the
+task's `updated`; *editing* one does not, so an edit made elsewhere shows at the next full pull.
+
 **Only a full pull may delete.** A pull comes in two reaches (`sync::Reach`). `Full` asks
 for the whole listing — 78 pages and 15s against dev — and deletes every local task those
 pages did not mention. `Incremental` asks `updated > <watermark>`, which is one page, and

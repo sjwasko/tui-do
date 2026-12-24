@@ -150,7 +150,8 @@ nothing, so it can be deleted whenever convenient. 3a should start from a fresh 
 - **Standalone mode.** The largest owed item, wants a design note before code, and has one
   unanswered question that determines all the others ("does the outbox stay armed?"). No
   demand signal.
-- **Comments and subtasks.** Publicly owed, genuinely not asked for, and `PLAN.md` has
+- **Comments and subtasks.** *(Comments: reading and adding built 2026-12-24 on
+  `v1.3-comments`, for v1.3.0. Editing and deleting them is not.)* Publicly owed, genuinely not asked for, and `PLAN.md` has
   already reasoned out why deferring loses nothing — `related_tasks` is measured as *not*
   replaced from an update body, so the data survives while they wait.
 
@@ -1335,7 +1336,7 @@ they are commitments rather than ideas.
 |---|---|
 | macOS port | **done** — `v1.0.1`, plus a Homebrew tap. Item 2 is the remaining honesty gap |
 | Agentic AI | `tui-do add` with `--dry-run`/`--tokens` and `skills/tui-do/SKILL.md`. 3a dropped 2026-12-24; the README points to Vikunja's MCP server for the rest. **No MCP server** (decided 2026-11-09) — Vikunja's official one covers that, and a follow-up on the forum should say so |
-| Comments | not started |
+| Comments | read and add, for v1.3.0; no edit or delete |
 | Subtasks | not started |
 | WSL support | not started; Windows is currently answered with "use WSL". *Decided 2026-11-10: left as is for v1.2.0.* Untested; the likely gap is `o`, which sees WSLg's display and tries `xdg-open` rather than copying |
 | A standalone version, with no Vikunja backend | not started, and the largest of these by far — it means a second source of truth behind the store, and it should get a design note before any code |
