@@ -464,6 +464,19 @@ fn on_sync(model: &mut Model, event: SyncEvent) -> Vec<Effect> {
         } => on_rejected(model, subject, &kind, &message),
         SyncEvent::Adopted {
             provisional,
+        SyncEvent::Vanished { titles } => {
+            // Otherwise the rows are simply not there after the reload, which looks like
+            // tui-do lost them.
+            if let Some(first) = titles.first() {
+                let first = truncated(first);
+                model.toast(Toast::warning(match titles.len() - 1 {
+                    0 => format!("\"{first}\" was deleted elsewhere"),
+                    1 => format!("\"{first}\" and 1 more task were deleted elsewhere"),
+                    more => format!("\"{first}\" and {more} more tasks were deleted elsewhere"),
+                }));
+            }
+            Vec::new()
+        }
             assigned,
         } => adopt(model, provisional, assigned),
         SyncEvent::Pushed(report) => {

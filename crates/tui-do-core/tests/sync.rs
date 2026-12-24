@@ -3984,3 +3984,25 @@ async fn a_token_without_the_comment_permission_still_pulls_tasks() {
     let told = store.task(TaskId(1)).await.unwrap().unwrap().comment_count;
     assert_eq!(told, None, "not told is not the same as none");
 }
+
+#[tokio::test]
+async fn a_task_deleted_elsewhere_is_named_by_the_full_pull_that_removes_it() {
+    let server = MockServer::start().await;
+    mount_pull(&server, vec![task_json(1, "kept")]).await;
+    let store = Store::in_memory().unwrap();
+    let gone = serde_json::from_value(task_json(2, "gone")).unwrap();
+    store.upsert_tasks(vec![gone]).await.unwrap();
+    let (sync, mut rx) = engine(&server, &store);
+
+    for expected in [vec![vec!["gone".to_string()]], Vec::new()] {
+        sync.pull().await.unwrap();
+        let named: Vec<Vec<String>> = events(&mut rx)
+            .into_iter()
+            .filter_map(|event| match event {
+                SyncEvent::Vanished { titles } => Some(titles),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(named, expected);
+    }
+}

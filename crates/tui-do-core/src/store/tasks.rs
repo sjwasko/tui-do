@@ -433,30 +433,33 @@ impl Store {
     /// repeatedly. It is the second half of a bug whose first half was fixed by passing
     /// `is_archived=true` to `GET /projects`: that made the *projects* survive, and their
     /// tasks went on being deleted underneath them.
-    pub async fn retain_tasks(&self, projects: Vec<ProjectId>, keep: Vec<TaskId>) -> Result<usize> {
+    ///
+    /// Answers with the titles of the tasks it removed.
+    pub async fn retain_tasks(
+        &self,
+        projects: Vec<ProjectId>,
+        keep: Vec<TaskId>,
+    ) -> Result<Vec<String>> {
+        const GONE: &str = "DELETE FROM tasks
+              WHERE id NOT IN (SELECT id FROM keep_ids)
+                AND id NOT IN (SELECT subject_id FROM outbox WHERE subject_id IS NOT NULL AND subject_kind = 'task')
+                AND project_id NOT IN (SELECT id FROM projects WHERE is_archived = 1)";
         self.write(move |tx| {
-            let project_ids: Vec<i64> = projects.iter().map(|id| id.get()).collect();
-            let mut removed = 0;
-
             keep_ids(tx, keep.iter().map(|id| id.get()))?;
-
-            if project_ids.is_empty() {
-                removed += tx.execute(
-                    "DELETE FROM tasks
-                      WHERE id NOT IN (SELECT id FROM keep_ids)
-                        AND id NOT IN (SELECT subject_id FROM outbox WHERE subject_id IS NOT NULL AND subject_kind = 'task')
-                        AND project_id NOT IN (SELECT id FROM projects WHERE is_archived = 1)",
-                    [],
-                )?;
+            let title = |row: &Row<'_>| row.get::<_, String>(0);
+            let mut removed: Vec<String> = Vec::new();
+            if projects.is_empty() {
+                let mut statement = tx.prepare(&format!("{GONE} RETURNING title"))?;
+                for title in statement.query_map([], title)? {
+                    removed.push(title?);
+                }
             } else {
-                let mut statement = tx.prepare(
-                    "DELETE FROM tasks
-                      WHERE project_id = ?1 AND id NOT IN (SELECT id FROM keep_ids)
-                        AND id NOT IN (SELECT subject_id FROM outbox WHERE subject_id IS NOT NULL AND subject_kind = 'task')
-                        AND project_id NOT IN (SELECT id FROM projects WHERE is_archived = 1)",
-                )?;
-                for project in &project_ids {
-                    removed += statement.execute(params![project])?;
+                let mut statement =
+                    tx.prepare(&format!("{GONE} AND project_id = ?1 RETURNING title"))?;
+                for project in &projects {
+                    for title in statement.query_map(params![project.get()], title)? {
+                        removed.push(title?);
+                    }
                 }
             }
             Ok(removed)
@@ -1524,7 +1527,7 @@ mod tests {
             .retain_tasks(vec![ProjectId(1)], vec![TaskId(1)])
             .await
             .unwrap();
-        assert_eq!(removed, 1);
+        assert_eq!(removed, vec!["deleted server-side"]);
         assert!(store.task(TaskId(1)).await.unwrap().is_some());
         assert!(store.task(TaskId(2)).await.unwrap().is_none());
         assert!(

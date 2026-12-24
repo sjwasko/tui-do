@@ -234,6 +234,12 @@ pub enum SyncEvent {
         fields: Vec<String>,
     },
 
+    /// A full pull found these tasks gone from the server, and removed them here.
+    Vanished {
+        /// What they were called.
+        titles: Vec<String>,
+    },
+
     /// The server refused a queued change, which has been rolled back.
     ///
     /// The only event the user must be shown: their edit has just disappeared from the
@@ -1334,7 +1340,11 @@ impl Sync {
         // that list would erase all but the last few days of the user's tasks. This is
         // the whole cost of an incremental pull and the reason `R` exists.
         if report.reach == Reach::Full {
-            report.removed += self.store.retain_tasks(Vec::new(), seen).await?;
+            let titles = self.store.retain_tasks(Vec::new(), seen).await?;
+            report.removed += titles.len();
+            if !titles.is_empty() {
+                self.emit(SyncEvent::Vanished { titles });
+            }
         }
 
         Ok(())
