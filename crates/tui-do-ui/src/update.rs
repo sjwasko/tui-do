@@ -6,7 +6,7 @@
 //! [`Effect`]. That is what keeps the render loop from ever blocking.
 
 use tui_do_core::config::{QuickAction, QuickActionKind};
-use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskId, User};
+use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskComment, TaskId, User};
 use tui_do_core::quickadd;
 use tui_do_core::store::{
     due_soon_before, is_provisional_label, Mutation, ProjectCounts, Subject, TaskSort,
@@ -19,9 +19,9 @@ use crate::effect::Effect;
 use crate::geometry;
 use crate::keymap::{resolve, Action, Key, Resolved, KEYMAP};
 use crate::modal::{
-    split_label_names, Candidate, ConfirmLabelsState, DueState, EditDraft, EditState, HelpState,
-    LabelEditState, LabelsState, Modal, Outcome, Pending, Pick, PickerKind, PickerState, Prefilled,
-    PriorityState, QuickActionsState, SearchState, Submission,
+    split_label_names, Candidate, CommentsState, ConfirmLabelsState, DueState, EditDraft,
+    EditState, HelpState, LabelEditState, LabelsState, Modal, Outcome, Pending, Pick, PickerKind,
+    PickerState, Prefilled, PriorityState, QuickActionsState, SearchState, Submission,
 };
 use crate::model::{Focus, Model, SyncStatus, Toast, UrlAction};
 use crate::msg::Msg;
@@ -157,6 +157,13 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             }
             update(model, Msg::StoreFailed(message))
         }
+        Msg::Composed { title, description } => {
+            if let Some(Modal::Edit(form)) = model.modals.last_mut() {
+                form.title = crate::modal::TextInput::new(title);
+                form.description = crate::modal::TextInput::multiline(description);
+            }
+            Vec::new()
+        }
         Msg::EffectFailed(message) => {
             model.toast(Toast::error(message));
             Vec::new()
@@ -197,6 +204,10 @@ fn on_rejected(model: &mut Model, subject: Subject, kind: &str, message: &str) -
     // the user cannot work out by looking -- but a released submission that went
     // out without its label would then be written and overwritten inside the same
     // update, leaving the task row itself as the only signal it happened.
+    let kind = match kind {
+        "add_comment" => "comment",
+        other => other,
+    };
     model.toast(Toast::error(match aside {
         Some(note) => format!("{kind} rejected: {message} — {note}"),
         None => format!("{kind} rejected: {message}"),
@@ -206,8 +217,11 @@ fn on_rejected(model: &mut Model, subject: Subject, kind: &str, message: &str) -
     // derived from a state the server never held -- `U` after a rejected create
     // asks it to delete an id it has never seen. Drop what named this task from
     // both stacks and leave the rest of the session's history intact.
-    model.undo.retain(|mutation| mutation.subject() != subject);
-    model.redo.retain(|mutation| mutation.subject() != subject);
+    // A refused comment took none of the task's edits with it.
+    if kind != "comment" {
+        model.undo.retain(|mutation| mutation.subject() != subject);
+        model.redo.retain(|mutation| mutation.subject() != subject);
+    }
     if let Subject::Label(label) = subject {
         if is_provisional_label(label) {
             forget_label(model, label);
@@ -323,6 +337,7 @@ fn forget_label(model: &mut Model, label: LabelId) {
             | Modal::Add(_)
             | Modal::Priority(_)
             | Modal::Due(_)
+            | Modal::Comments(_)
             | Modal::QuickActions(_)
             | Modal::KeysChanged(_) => {}
         }
@@ -384,6 +399,7 @@ fn absorb_labels(model: &mut Model, labels: Vec<Label>) -> Vec<Effect> {
             | Modal::Edit(_)
             | Modal::Priority(_)
             | Modal::Due(_)
+            | Modal::Comments(_)
             | Modal::QuickActions(_)
             | Modal::KeysChanged(_) => {}
         }
@@ -446,6 +462,19 @@ fn on_sync(model: &mut Model, event: SyncEvent) -> Vec<Effect> {
                 "saved over a change made elsewhere to {} ({what})",
                 names(model, subject)
             )));
+            Vec::new()
+        }
+        SyncEvent::Vanished { titles } => {
+            // Otherwise the rows are simply not there after the reload, which looks like
+            // tui-do lost them.
+            if let Some(first) = titles.first() {
+                let first = truncated(first);
+                model.toast(Toast::warning(match titles.len() - 1 {
+                    0 => format!("\"{first}\" was deleted elsewhere"),
+                    1 => format!("\"{first}\" and 1 more task were deleted elsewhere"),
+                    more => format!("\"{first}\" and {more} more tasks were deleted elsewhere"),
+                }));
+            }
             Vec::new()
         }
         SyncEvent::Rejected {
@@ -541,7 +570,13 @@ fn on_key(model: &mut Model, key: Key) -> Vec<Effect> {
 
     if let Some(modal) = model.modals.last_mut() {
         return match modal.handle(key) {
-            Outcome::Consumed => Vec::new(),
+            Outcome::Consumed => {
+                let most = crate::view::comments_max_scroll(model);
+                if let Some(Modal::Comments(state)) = model.modals.last_mut() {
+                    state.up = state.up.min(most);
+                }
+                Vec::new()
+            }
             Outcome::Dismiss => {
                 model.modals.pop();
                 Vec::new()
@@ -582,8 +617,12 @@ fn on_submit(model: &mut Model, submission: Submission) -> Vec<Effect> {
         }
         Submission::Add(text) => add_task(model, &text, Unknown::Ask),
         Submission::Edited(draft) => apply_edit(model, *draft, Unknown::Ask),
+        Submission::Compose { title, description } => {
+            vec![Effect::OpenEditor { title, description }]
+        }
         Submission::Priority { task, value } => set_priority(model, task, value),
         Submission::Due { task, due } => set_due(model, task, &due),
+        Submission::Comment { task, text } => add_comment(model, task, &text),
         Submission::Labels { task, chosen } => set_labels(model, task, &chosen),
         Submission::CreateLabel(title) => create_label(model, title),
         Submission::CreateLabels(titles) => create_labels(model, titles),
@@ -830,6 +869,14 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
                 model
                     .modals
                     .push(Modal::Due(DueState::new(task.id, &current)));
+                Vec::new()
+            }
+            None => nothing_selected(model),
+        },
+        Action::Comments => match model.selected_task() {
+            Some(task) => {
+                let state = CommentsState::new(task);
+                model.modals.push(Modal::Comments(state));
                 Vec::new()
             }
             None => nothing_selected(model),
@@ -1557,6 +1604,32 @@ fn set_due(model: &mut Model, task: TaskId, due: &Prefilled) -> Vec<Effect> {
     )
 }
 
+/// Add a comment to `task`.
+///
+/// Sent as HTML, which is what Vikunja stores a comment as: unescaped, the web page would
+/// read `a<b` as a tag and drop it.
+fn add_comment(model: &mut Model, task: TaskId, text: &str) -> Vec<Effect> {
+    if task_named(model, task).is_none() {
+        return task_gone(model);
+    }
+    let text = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let comment = TaskComment {
+        comment: format!("<p>{text}</p>"),
+        created: Some(model.now.timestamp()).into(),
+        ..TaskComment::default()
+    };
+    edit(
+        model,
+        Mutation::AddComment {
+            task,
+            comment: Box::new(comment),
+        },
+    )
+}
+
 /// Make `chosen`, exactly `chosen`, the labels of `task`.
 ///
 /// `task` is the one the form was opened on. `chosen` is a whole answer, so replayed as a
@@ -1729,6 +1802,7 @@ fn release_held_labels(model: &mut Model, subject: Subject, kind: &str) -> Vec<E
             | Modal::Edit(_)
             | Modal::Priority(_)
             | Modal::Due(_)
+            | Modal::Comments(_)
             | Modal::LabelEdit(_)
             | Modal::QuickActions(_)
             | Modal::KeysChanged(_) => {}
@@ -2052,22 +2126,17 @@ fn apply_edit(model: &mut Model, draft: EditDraft, unknown: Unknown) -> Vec<Effe
     // the wrong zone moved the date a day as well, whatever field was edited.
     // An empty field clears the date. Anything else goes through the quick-add parser, so
     // the field understands `tomorrow` and `next friday` and not just `24/12/2026`.
-    if draft.due.is_untouched() {
-        // Untouched: `after` already carries `before`'s due date.
-    } else if draft.due.text().is_empty() {
-        after.due_date = None.into();
-    } else {
-        let parsed = quickadd::parse_due(draft.due.text(), &model.now);
-        match parsed {
-            Some(due) => match quickadd::date_refusal("due", due) {
-                Some(refusal) => notes.push(format!("Due date kept: {refusal}")),
-                None => after.due_date = Some(due).into(),
-            },
-            None => notes.push(format!(
-                "{:?} is not a date tui-do understands",
-                draft.due.text()
-            )),
-        }
+    let due = quickadd::parse_due(draft.due.text(), &model.now);
+    match retyped(&draft.due, "due", due) {
+        Ok(Some(due)) => after.due_date = due.into(),
+        Ok(None) => {}
+        Err(note) => notes.push(note),
+    }
+    let start = quickadd::parse_start(draft.start.text(), &model.now);
+    match retyped(&draft.start, "start", start) {
+        Ok(Some(start)) => after.start_date = start.into(),
+        Ok(None) => {}
+        Err(note) => notes.push(note),
     }
 
     // A project name is a label, not a key -- two of them can read "Inbox". Resolving an
@@ -2182,6 +2251,31 @@ fn apply_edit(model: &mut Model, draft: EditDraft, unknown: Unknown) -> Vec<Effe
         model.toast(Toast::error(notes.join(" · ")));
     }
     effects
+}
+
+/// What a date field asks for, `parsed` being what it reads as: `None` to leave the date
+/// alone, `Some(None)` to clear it. An error is why the date was kept.
+fn retyped(
+    field: &Prefilled,
+    name: &str,
+    parsed: Option<jiff::Timestamp>,
+) -> Result<Option<Option<jiff::Timestamp>>, String> {
+    if field.is_untouched() {
+        return Ok(None);
+    }
+    if field.text().is_empty() {
+        return Ok(Some(None));
+    }
+    let Some(at) = parsed else {
+        return Err(format!(
+            "{:?} is not a date tui-do understands",
+            field.text()
+        ));
+    };
+    match quickadd::date_refusal(name, at) {
+        Some(refusal) => Err(format!("Not set: {refusal}")),
+        None => Ok(Some(Some(at))),
+    }
 }
 
 /// What an unknown `*label` means at this point in the flow.
@@ -2835,6 +2929,7 @@ fn adopt_label(model: &mut Model, provisional: LabelId, assigned: LabelId) -> Ve
             | Modal::Add(_)
             | Modal::Priority(_)
             | Modal::Due(_)
+            | Modal::Comments(_)
             | Modal::QuickActions(_)
             | Modal::KeysChanged(_) => {}
         }
@@ -2976,6 +3071,7 @@ fn apply_locally(model: &mut Model, mutation: &Mutation) {
                     | Modal::Edit(_)
                     | Modal::Priority(_)
                     | Modal::Due(_)
+                    | Modal::Comments(_)
                     | Modal::QuickActions(_)
                     | Modal::KeysChanged(_) => {}
                 }
@@ -3005,6 +3101,8 @@ fn undo_text(mutation: &Mutation) -> String {
         Mutation::UpdateTask { after, .. } => format!("Undone — \"{}\"", after.title),
         Mutation::AttachLabel { label, .. } => format!("Undone — added {}", label.title),
         Mutation::DetachLabel { label, .. } => format!("Undone — removed {}", label.title),
+        // Unreachable: a comment has no inverse, so there is never one to undo to.
+        Mutation::AddComment { .. } => "Undone — added a comment".to_string(),
         // `after` is where the undo left it, which is the label's title *before* the
         // rename. It needs the noun that the two arms above get for free from their verb:
         // a bare `Undone — urgent` says nothing about what happened to `urgent`, and

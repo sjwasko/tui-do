@@ -19,9 +19,18 @@ mod runtime;
 /// What a redacted token is replaced with when a config is printed.
 const REDACTED: &str = "<redacted — the real token is written to the file>";
 
+/// Which build this is: `--version`, the header and the help say it.
+///
+/// `TUI_DO_VERSION`, set when compiling, names a build between releases by its commit, so
+/// two machines running different ones do not both claim the same number.
+pub(crate) const VERSION: &str = match option_env!("TUI_DO_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 /// Command-line interface.
 #[derive(Debug, Parser)]
-#[command(name = "tui-do", version, about, long_about = None)]
+#[command(name = "tui-do", version = VERSION, about, long_about = None)]
 struct Cli {
     /// Path to a config file, overriding the default lookup.
     #[arg(long, global = true, value_name = "PATH")]

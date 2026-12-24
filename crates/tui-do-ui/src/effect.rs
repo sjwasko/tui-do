@@ -98,6 +98,17 @@ pub enum Effect {
     /// is sitting at over the one tui-do is running on.
     CopyToClipboard(String),
 
+    /// Hand the terminal to the user's editor, on this title and description.
+    ///
+    /// Answered with [`crate::Msg::Composed`], or [`crate::Msg::EffectFailed`] when the
+    /// editor would not start or was told to cancel.
+    OpenEditor {
+        /// The title, which goes on the first line.
+        title: String,
+        /// The description, which goes below it.
+        description: String,
+    },
+
     /// Leave the application.
     Quit,
 }

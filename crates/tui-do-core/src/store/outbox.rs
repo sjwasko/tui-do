@@ -39,12 +39,12 @@ use std::time::Duration;
 
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
-use tui_do_api::models::{Label, LabelId, Task, TaskId};
+use tui_do_api::models::{CommentId, Label, LabelId, Task, TaskComment, TaskId};
 
 use super::labels::{attach_label, is_being_created, upsert_label};
 use super::sql::rfc3339;
 use super::state::{read_state, write_state};
-use super::tasks::{read_task, upsert_server_task, upsert_task};
+use super::tasks::{read_comments, read_task, upsert_server_task, upsert_task, write_comments};
 use super::{DecodeCount, Store};
 use crate::error::Result;
 
@@ -170,6 +170,14 @@ pub enum Mutation {
         /// The label as it should be.
         after: Box<Label>,
     },
+
+    /// A comment posted through `PUT /tasks/{task}/comments`.
+    AddComment {
+        /// The task it is on.
+        task: TaskId,
+        /// The comment as typed. `comment.id` is provisional until the server answers.
+        comment: Box<TaskComment>,
+    },
 }
 
 impl Mutation {
@@ -188,6 +196,7 @@ impl Mutation {
             Self::DetachLabel { .. } => "detach_label",
             Self::CreateLabel { .. } => "create_label",
             Self::UpdateLabel { .. } => "update_label",
+            Self::AddComment { .. } => "add_comment",
         }
     }
 
@@ -199,7 +208,7 @@ impl Mutation {
     #[must_use]
     pub const fn is_create(&self) -> bool {
         match self {
-            Self::CreateTask { .. } | Self::CreateLabel { .. } => true,
+            Self::CreateTask { .. } | Self::CreateLabel { .. } | Self::AddComment { .. } => true,
             Self::UpdateTask { .. }
             | Self::DeleteTask { .. }
             | Self::AttachLabel { .. }
@@ -215,7 +224,9 @@ impl Mutation {
             Self::CreateTask { task } => Subject::Task(task.id),
             Self::UpdateTask { after, .. } => Subject::Task(after.id),
             Self::DeleteTask { before } => Subject::Task(before.id),
-            Self::AttachLabel { task, .. } | Self::DetachLabel { task, .. } => Subject::Task(*task),
+            Self::AttachLabel { task, .. }
+            | Self::DetachLabel { task, .. }
+            | Self::AddComment { task, .. } => Subject::Task(*task),
             Self::CreateLabel { label } => Subject::Label(label.id),
             Self::UpdateLabel { after, .. } => Subject::Label(after.id),
         }
@@ -238,7 +249,9 @@ impl Mutation {
                 swap(&mut after.id);
             }
             Self::DeleteTask { before } => swap(&mut before.id),
-            Self::AttachLabel { task, .. } | Self::DetachLabel { task, .. } => swap(task),
+            Self::AttachLabel { task, .. }
+            | Self::DetachLabel { task, .. }
+            | Self::AddComment { task, .. } => swap(task),
             // Retargets tasks; a label create or edit has none to swap. The label
             // equivalent is `retarget_label`, added separately so the two id spaces cannot
             // be confused.
@@ -284,6 +297,7 @@ impl Mutation {
                 swap(&mut before.id);
                 swap(&mut after.id);
             }
+            Self::AddComment { .. } => {}
         }
     }
 
@@ -308,7 +322,8 @@ impl Mutation {
             Self::CreateTask { .. }
             | Self::UpdateTask { .. }
             | Self::DeleteTask { .. }
-            | Self::CreateLabel { .. } => None,
+            | Self::CreateLabel { .. }
+            | Self::AddComment { .. } => None,
         }
     }
 
@@ -331,7 +346,8 @@ impl Mutation {
             Self::AttachLabel { .. }
             | Self::DetachLabel { .. }
             | Self::CreateLabel { .. }
-            | Self::UpdateLabel { .. } => {}
+            | Self::UpdateLabel { .. }
+            | Self::AddComment { .. } => {}
         }
     }
 
@@ -345,7 +361,8 @@ impl Mutation {
     /// `None` for [`Self::CreateLabel`]: undoing it means deleting a label, and a delete
     /// is the one label operation `U` cannot honestly reverse -- the label would come
     /// back with a new id, detached from everything it was on. So a create is not pushed
-    /// onto the undo stack at all and `U` reaches past it.
+    /// onto the undo stack at all and `U` reaches past it. `None` for [`Self::AddComment`]
+    /// too, until there is a way to delete one.
     #[must_use]
     pub fn inverse(&self) -> Option<Self> {
         Some(match self {
@@ -357,7 +374,12 @@ impl Mutation {
                 after: before.clone(),
             },
             Self::DeleteTask { before } => Self::CreateTask {
-                task: before.clone(),
+                // Without its comments, which went with the task on the server.
+                task: Box::new(Task {
+                    comments: Vec::new(),
+                    comment_count: None,
+                    ..(**before).clone()
+                }),
             },
             Self::AttachLabel { task, label } => Self::DetachLabel {
                 task: *task,
@@ -371,7 +393,7 @@ impl Mutation {
                 before: after.clone(),
                 after: before.clone(),
             },
-            Self::CreateLabel { .. } => return None,
+            Self::CreateLabel { .. } | Self::AddComment { .. } => return None,
         })
     }
 
@@ -451,6 +473,11 @@ impl Mutation {
             }
             Self::CreateLabel { label } => upsert_label(tx, label, now)?,
             Self::UpdateLabel { after, .. } => upsert_label(tx, after, now)?,
+            Self::AddComment { task, comment } => {
+                let mut comments = read_comments(tx, *task)?;
+                comments.push((**comment).clone());
+                write_comments(tx, *task, &comments)?;
+            }
         }
         Ok(())
     }
@@ -462,7 +489,10 @@ impl Mutation {
                 tx.execute("DELETE FROM tasks WHERE id = ?1", params![task.id.get()])?;
             }
             Self::UpdateTask { before, .. } => upsert_task(tx, before, now)?,
-            Self::DeleteTask { before } => upsert_task(tx, before, now)?,
+            Self::DeleteTask { before } => {
+                upsert_task(tx, before, now)?;
+                write_comments(tx, before.id, &before.comments)?;
+            }
             Self::AttachLabel { task, label } => {
                 tx.execute(
                     "DELETE FROM task_labels WHERE task_id = ?1 AND label_id = ?2",
@@ -476,6 +506,11 @@ impl Mutation {
                 tx.execute("DELETE FROM labels WHERE id = ?1", params![label.id.get()])?;
             }
             Self::UpdateLabel { before, .. } => upsert_label(tx, before, now)?,
+            Self::AddComment { task, comment } => {
+                let mut comments = read_comments(tx, *task)?;
+                comments.retain(|held| held.id != comment.id);
+                write_comments(tx, *task, &comments)?;
+            }
         }
         Ok(())
     }
@@ -707,6 +742,10 @@ impl Store {
                 if label.id.get() == 0 {
                     label.id = next_local_label_id(tx)?;
                 }
+            }
+            if let Mutation::AddComment { comment, .. } = &mut mutation {
+                // The task counter's: all it has to be is negative and never used twice.
+                comment.id = CommentId(next_local_id(tx)?.get());
             }
 
             let mut first = None;
@@ -1107,6 +1146,9 @@ impl Store {
                     _ => upsert_server_task(tx, &assigned, now)?,
                 }
             }
+            // A comment queued behind this create is only on the provisional row.
+            let comments = read_comments(tx, provisional)?;
+            write_comments(tx, assigned.id, &comments)?;
             // `OR IGNORE` because the server's answer may already carry the same link;
             // the row is then dropped with the provisional task below.
             tx.execute(
@@ -1145,6 +1187,32 @@ impl Store {
                     params![serde_json::to_string(&mutation)?, assigned.id.get(), id],
                 )?;
             }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Replace a comment as typed with the server's copy of it.
+    ///
+    /// # Errors
+    /// [`crate::CoreError::Store`] on any SQL failure, or
+    /// [`crate::CoreError::Encoding`] if the stored comments cannot be read.
+    pub async fn settle_comment(
+        &self,
+        entry: i64,
+        task: TaskId,
+        provisional: CommentId,
+        assigned: TaskComment,
+    ) -> Result<()> {
+        self.write(move |tx| {
+            let mut comments = read_comments(tx, task)?;
+            for held in &mut comments {
+                if held.id == provisional {
+                    *held = assigned.clone();
+                }
+            }
+            write_comments(tx, task, &comments)?;
+            tx.execute("DELETE FROM outbox WHERE id = ?1", params![entry])?;
             Ok(())
         })
         .await

@@ -65,6 +65,9 @@ Regenerate it with [`docs/demo/tui-do-agent.tape`](docs/demo/tui-do-agent.tape).
   queued. See [For agents](#for-agents).
 - **Task descriptions rendered**: Markdown, plain text, or the HTML Vikunja's web editor
   stores, in your own colours, in process, with no external tools.
+- **Due soon**, above your projects in the sidebar: every open task that is overdue or due
+  within seven days, soonest first.
+- **Comments**, read and written in the terminal, offline too.
 - **Labels, priorities, due dates, projects**, with fuzzy pickers for each. Labels can be
   created, renamed and recoloured from inside tui-do.
 - **Undo and redo**, riding on the same optimistic-write mechanism rather than a parallel
@@ -302,6 +305,7 @@ still fail. Grant these groups:
 | `other` → **`user`** | Identifies who you are at startup. **Without it tui-do does not start.** |
 | `tasks` | Read, create, edit, complete and delete tasks |
 | `tasks_labels` | Attach and detach labels, a *separate* group from `labels` |
+| `tasks_comments` | Read and add comments. Without it everything else still works |
 | `labels` | Create, rename and recolour labels |
 | `projects` | List projects, and move tasks between them |
 | `projects_views` | Read a project's views, which is how the list view is resolved |
@@ -347,10 +351,11 @@ launch after upgrading lists what moved; `d` on that screen stops it appearing a
 | | |
 |---|---|
 | `n` | Add a task, in quick-add syntax |
-| `e` | Edit the selected task |
+| `e` | Edit the selected task. In the form, `C-s` saves and `C-e` opens the title and description in `$VISUAL` or `$EDITOR` |
 | `t` | Mark done, or not done |
 | `p` / `d` | Set priority / due date |
 | `l` | Add or remove labels |
+| `c` | Read comments, or add one |
 | `m` | Move to another project |
 | `u` | Open the task's project, keeping the task selected |
 | `o` | Open a link in the selected task |
@@ -369,6 +374,9 @@ launch after upgrading lists what moved; `d` on that screen stops it appearing a
 | `R` | Sync everything, so deletions made elsewhere are noticed |
 | `:` / `?` | Run a command by name / show the keys |
 | `q`, `C-c` | Quit |
+
+**The version is at the top left**, or on a narrow terminal in the title of the `?` screen. A
+build made between releases can name its commit there: set `TUI_DO_VERSION` when compiling.
 
 **`o` copies rather than opens when there is nothing to open onto.** Over SSH the opener
 would launch a browser on the machine at the far end of the connection instead of the one you
@@ -657,13 +665,13 @@ what doesn't, and what you need to be productive. Open an issue, not a PR (as me
 ## What's Planned & Coming
 
 1.0 is deliberately small: the foundation is the part I tried to get right. What follows is
-where tui-do goes next. Comments come first; after that the *order is not settled*, which is
+where tui-do goes next. The *order is not settled*, which is
 exactly where I can use your help!
 
 **Coming**
 
-- **Comments.** Next, for 1.3. The API client can already do it; nothing in the interface
-  reaches it yet.
+- **Editing and deleting comments.** Reading and adding them works from 1.3, on Vikunja 2.3 or
+  newer.
 - **Subtasks and task relations.** Vikunja's relation kinds are parsed and preserved on every
   write today, so the data survives; it is just not shown or editable. Future effort.
 - **Disconnected mode.** tui-do with no Vikunja behind it at all: a fast local task list that

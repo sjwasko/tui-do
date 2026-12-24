@@ -126,13 +126,16 @@ pub struct Task {
     #[serde(default)]
     pub cover_image_attachment_id: AttachmentId,
 
-    /// Comments. Only populated by `GET /tasks/{id}`.
+    /// Comments, at most the first 50. Only populated when a listing asks for them.
     #[serde(default, deserialize_with = "crate::models::nullable::null_as_default")]
     pub comments: Vec<TaskComment>,
 
-    /// Number of comments, available on list endpoints where `comments` is not.
-    #[serde(default)]
-    pub comment_count: i64,
+    /// Number of comments, or `None` when the server did not say.
+    ///
+    /// Vikunja 1.0 and 2.0 accept a listing that asks for comments and answer without them,
+    /// so `None` is what tells "no comments" from "not told".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_count: Option<i64>,
 
     /// Related tasks, grouped by how they relate.
     #[serde(default, deserialize_with = "crate::models::nullable::null_as_default")]

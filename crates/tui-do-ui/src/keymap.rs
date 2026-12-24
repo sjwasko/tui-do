@@ -226,6 +226,8 @@ pub enum Action {
     MoveTask,
     /// Add labels to the selected task, or take them off.
     SetLabels,
+    /// Read the selected task's comments and add one.
+    Comments,
     /// Wait for a configured quick-action key.
     QuickAction,
     /// Delete the selected task.
@@ -544,6 +546,13 @@ pub const KEYMAP: &[Binding] = &[
         context: Context::List,
         group: Group::Task,
         doc: "Add or remove labels",
+    },
+    Binding {
+        keys: &[chord![Key::char('c')]],
+        action: Action::Comments,
+        context: Context::Global,
+        group: Group::Task,
+        doc: "Read or add comments",
     },
     Binding {
         keys: &[chord![Key::char(' ')]],

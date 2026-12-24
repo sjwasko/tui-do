@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
-use tui_do_api::models::{Label, LabelId, Project, ProjectId, Task, TaskId};
+use tui_do_api::models::{Label, LabelId, Project, ProjectId, Task, TaskComment, TaskId};
 use tui_do_api::{Client, Credentials};
 use tui_do_core::store::{LabelFilter, LabelSort, Mutation, Store, Subject, LAST_PULL};
 use tui_do_core::sync::{Backoff, Reach, Sync, SyncEvent};
@@ -3568,4 +3568,441 @@ async fn a_failed_entry_is_due_once_its_backoff_ends() {
     );
     let later = now + jiff::SignedDuration::from_secs(10);
     assert!(store.retry_is_due(later).await.unwrap());
+}
+
+/// A comment as the server sends it, by the user `mount_pull` signs in as.
+fn comment_json(id: i64, text: &str, created: &str) -> serde_json::Value {
+    json!({
+        "id": id,
+        "comment": text,
+        "author": {"id": 1, "username": "swasko"},
+        "created": created,
+        "updated": created
+    })
+}
+
+fn add_comment(task: i64, text: &str) -> Mutation {
+    Mutation::AddComment {
+        task: TaskId(task),
+        comment: Box::new(TaskComment {
+            comment: text.to_string(),
+            ..TaskComment::default()
+        }),
+    }
+}
+
+async fn texts(store: &Store, task: i64) -> Vec<String> {
+    let task = store.task(TaskId(task)).await.unwrap().unwrap();
+    task.comments.into_iter().map(|c| c.comment).collect()
+}
+
+async fn mount_user(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("{API}/user")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"id": 1, "username": "swasko"})),
+        )
+        .mount(server)
+        .await;
+}
+
+/// Answer `GET /tasks/{task}/comments` with one page of these.
+async fn mount_thread(server: &MockServer, task: i64, comments: Vec<serde_json::Value>) {
+    Mock::given(method("GET"))
+        .and(path(format!("{API}/tasks/{task}/comments")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(comments)
+                .append_header("x-pagination-total-pages", "1"),
+        )
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_pull_stores_comments_oldest_first() {
+    // Vikunja 2.8 lists them in no particular order.
+    let server = MockServer::start().await;
+    let mut commented = task_json(1, "talked about");
+    commented["comment_count"] = json!(2);
+    commented["comments"] = json!([
+        comment_json(6, "second", "2026-08-02T10:00:00Z"),
+        comment_json(5, "first", "2026-08-01T10:00:00Z"),
+    ]);
+    mount_pull(&server, vec![commented]).await;
+    let store = Store::in_memory().unwrap();
+    let (sync, _rx) = engine(&server, &store);
+
+    sync.pull().await.unwrap();
+
+    assert_eq!(texts(&store, 1).await, ["first", "second"]);
+    let asked = server.received_requests().await.unwrap();
+    assert!(
+        asked
+            .iter()
+            .any(|r| r.url.query().is_some_and(
+                |q| q.contains("expand=comments") && q.contains("expand=comment_count")
+            )),
+        "the listing has to be asked for them"
+    );
+    assert!(
+        !asked.iter().any(|r| r.url.path().ends_with("/comments")),
+        "a complete thread needs no second request"
+    );
+}
+
+#[tokio::test]
+async fn a_thread_the_listing_cut_short_is_fetched_whole() {
+    let server = MockServer::start().await;
+    let mut commented = task_json(1, "talked about");
+    commented["comment_count"] = json!(2);
+    commented["comments"] = json!([comment_json(5, "first", "2026-08-01T10:00:00Z")]);
+    mount_pull(&server, vec![commented]).await;
+    mount_thread(
+        &server,
+        1,
+        vec![
+            comment_json(5, "first", "2026-08-01T10:00:00Z"),
+            comment_json(6, "newest", "2026-08-02T10:00:00Z"),
+        ],
+    )
+    .await;
+    let store = Store::in_memory().unwrap();
+    let (sync, _rx) = engine(&server, &store);
+
+    sync.pull().await.unwrap();
+
+    assert_eq!(texts(&store, 1).await, ["first", "newest"]);
+}
+
+#[tokio::test]
+async fn a_token_that_cannot_read_a_long_thread_still_syncs() {
+    let server = MockServer::start().await;
+    let mut commented = task_json(1, "talked about");
+    commented["comment_count"] = json!(2);
+    commented["comments"] = json!([comment_json(5, "first", "2026-08-01T10:00:00Z")]);
+    mount_pull(&server, vec![commented, task_json(2, "after it")]).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{API}/tasks/1/comments")))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"message": "no"})))
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    let (sync, _rx) = engine(&server, &store);
+
+    assert_eq!(sync.pull().await.unwrap().tasks, 2);
+    assert_eq!(texts(&store, 1).await, ["first"]);
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_say_leaves_stored_comments_alone() {
+    // Vikunja 1.0 and 2.0 accept the question and answer without comments or a count.
+    let server = MockServer::start().await;
+    mount_pull(&server, vec![task_json(1, "talked about")]).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{API}/tasks/1/comments")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(comment_json(
+            9,
+            "mine",
+            "2026-08-02T10:00:00Z",
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    store
+        .upsert_tasks(vec![task(1, "talked about")])
+        .await
+        .unwrap();
+    store.queue(add_comment(1, "mine")).await.unwrap();
+    let (sync, _rx) = engine(&server, &store);
+
+    sync.once().await.unwrap();
+
+    assert_eq!(texts(&store, 1).await, ["mine"]);
+}
+
+#[tokio::test]
+async fn a_comment_shows_at_once_and_settles_as_the_servers_copy() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{API}/tasks/1/comments")))
+        .and(body_partial_json(json!({"comment": "hello"})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(comment_json(
+            9,
+            "hello",
+            "2026-08-02T10:00:00Z",
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    store.upsert_tasks(vec![task(1, "a")]).await.unwrap();
+    store.queue(add_comment(1, "hello")).await.unwrap();
+    let typed = store.task(TaskId(1)).await.unwrap().unwrap().comments;
+    assert!(
+        typed[0].id.get() < 0,
+        "provisional until the server answers"
+    );
+
+    let (sync, _rx) = engine(&server, &store);
+    assert_eq!(sync.push().await.unwrap().sent, 1);
+
+    let settled = store.task(TaskId(1)).await.unwrap().unwrap().comments;
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0].id.get(), 9);
+    assert_eq!(settled[0].author.as_ref().unwrap().username, "swasko");
+    assert_eq!(store.pending_count().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_comment_on_a_task_the_server_has_not_seen_follows_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{API}/projects/1/tasks")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(task_json(50, "new")))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{API}/tasks/50/comments")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(comment_json(
+            9,
+            "hello",
+            "2026-08-02T10:00:00Z",
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    let created = store
+        .queue(Mutation::CreateTask {
+            task: Box::new(task(0, "new")),
+        })
+        .await
+        .unwrap();
+    let provisional = created.mutation.subject().id();
+    store
+        .queue(add_comment(provisional, "hello"))
+        .await
+        .unwrap();
+
+    let (sync, _rx) = engine(&server, &store);
+    assert_eq!(sync.push().await.unwrap().sent, 2);
+
+    assert_eq!(texts(&store, 50).await, ["hello"]);
+}
+
+#[tokio::test]
+async fn a_retried_comment_adopts_the_one_the_lost_response_made() {
+    let server = MockServer::start().await;
+    mount_user(&server).await;
+    let now = jiff::Timestamp::now().to_string();
+    mount_thread(&server, 1, vec![comment_json(9, "hello", &now)]).await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    store.upsert_tasks(vec![task(1, "a")]).await.unwrap();
+    let queued = store.queue(add_comment(1, "hello")).await.unwrap();
+    // Sent, and the process died before the answer was stored.
+    store.mark_sent(queued.id).await.unwrap();
+
+    let (sync, _rx) = engine(&server, &store);
+    assert_eq!(sync.push().await.unwrap().sent, 1);
+
+    let settled = store.task(TaskId(1)).await.unwrap().unwrap().comments;
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0].id.get(), 9);
+}
+
+#[tokio::test]
+async fn a_retried_comment_does_not_adopt_an_older_or_someone_elses() {
+    let server = MockServer::start().await;
+    mount_user(&server).await;
+    let now = jiff::Timestamp::now().to_string();
+    let mut theirs = comment_json(8, "+1", &now);
+    theirs["author"] = json!({"id": 2, "username": "alice"});
+    mount_thread(
+        &server,
+        1,
+        vec![comment_json(7, "+1", "2026-08-01T10:00:00Z"), theirs],
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{API}/tasks/1/comments")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(comment_json(9, "+1", &now)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    store.upsert_tasks(vec![task(1, "a")]).await.unwrap();
+    let queued = store.queue(add_comment(1, "+1")).await.unwrap();
+    store.mark_sent(queued.id).await.unwrap();
+
+    let (sync, _rx) = engine(&server, &store);
+    assert_eq!(sync.push().await.unwrap().sent, 1);
+}
+
+#[tokio::test]
+async fn a_token_without_the_comment_permission_refuses_only_the_comment() {
+    // Vikunja answers 401 for this, which for a dead token is worth waiting out. Waiting
+    // here would hold the edit queued behind it for good.
+    let server = MockServer::start().await;
+    mount_user(&server).await;
+    mount_task_read(&server, 1, "a").await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{API}/tasks/1/comments")))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"message": "no"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{API}/tasks/1")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(task_json(1, "renamed")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    store.upsert_tasks(vec![task(1, "a")]).await.unwrap();
+    store.queue(add_comment(1, "hello")).await.unwrap();
+    store
+        .queue(Mutation::UpdateTask {
+            before: Box::new(task(1, "a")),
+            after: Box::new(task(1, "renamed")),
+        })
+        .await
+        .unwrap();
+
+    let (sync, mut rx) = engine(&server, &store);
+    let report = sync.push().await.unwrap();
+
+    assert_eq!((report.sent, report.rejected, report.deferred), (1, 1, 0));
+    assert!(texts(&store, 1).await.is_empty());
+    assert!(events(&mut rx).iter().any(|event| matches!(
+        event,
+        SyncEvent::Rejected { kind, message, .. }
+            if kind == "add_comment" && message.contains("tasks_comments")
+    )));
+}
+
+#[tokio::test]
+async fn a_comment_waits_when_the_token_itself_is_dead() {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"message": "no"})))
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    store.upsert_tasks(vec![task(1, "a")]).await.unwrap();
+    store.queue(add_comment(1, "hello")).await.unwrap();
+
+    let (sync, _rx) = engine(&server, &store);
+    let report = sync.push().await.unwrap();
+
+    assert_eq!((report.rejected, report.deferred), (0, 1));
+    assert_eq!(texts(&store, 1).await, ["hello"]);
+}
+
+#[tokio::test]
+async fn a_refused_edit_does_not_take_a_comment_with_it() {
+    let server = MockServer::start().await;
+    mount_task_read(&server, 1, "a").await;
+    Mock::given(method("POST"))
+        .and(path(format!("{API}/tasks/1")))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"message": "no"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{API}/tasks/1/comments")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(comment_json(
+            9,
+            "hello",
+            "2026-08-02T10:00:00Z",
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    store.upsert_tasks(vec![task(1, "a")]).await.unwrap();
+    store
+        .queue(Mutation::UpdateTask {
+            before: Box::new(task(1, "a")),
+            after: Box::new(task(1, "")),
+        })
+        .await
+        .unwrap();
+    store.queue(add_comment(1, "hello")).await.unwrap();
+
+    let (sync, _rx) = engine(&server, &store);
+    let report = sync.push().await.unwrap();
+
+    assert_eq!((report.sent, report.rejected), (1, 1));
+    assert_eq!(texts(&store, 1).await, ["hello"]);
+}
+
+#[tokio::test]
+async fn a_refused_delete_puts_the_comments_back() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({"message": "no"})))
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    store.upsert_tasks(vec![task(1, "a")]).await.unwrap();
+    let commented = store.queue(add_comment(1, "hello")).await.unwrap();
+    store.complete(commented.id).await.unwrap();
+    let before = store.task(TaskId(1)).await.unwrap().unwrap();
+    store
+        .queue(Mutation::DeleteTask {
+            before: Box::new(before),
+        })
+        .await
+        .unwrap();
+
+    let (sync, _rx) = engine(&server, &store);
+    sync.push().await.unwrap();
+
+    assert_eq!(texts(&store, 1).await, ["hello"]);
+}
+
+#[tokio::test]
+async fn a_token_without_the_comment_permission_still_pulls_tasks() {
+    // Measured on Vikunja 2.8.0: 401 for the whole listing, not for the comments alone.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{API}/tasks")))
+        .and(query_param("expand", "comments"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"message": "no"})))
+        .mount(&server)
+        .await;
+    mount_pull(&server, vec![task_json(1, "a"), task_json(2, "b")]).await;
+    let store = Store::in_memory().unwrap();
+    let (sync, _rx) = engine(&server, &store);
+
+    assert_eq!(sync.pull().await.unwrap().tasks, 2);
+    let told = store.task(TaskId(1)).await.unwrap().unwrap().comment_count;
+    assert_eq!(told, None, "not told is not the same as none");
+}
+
+#[tokio::test]
+async fn a_task_deleted_elsewhere_is_named_by_the_full_pull_that_removes_it() {
+    let server = MockServer::start().await;
+    mount_pull(&server, vec![task_json(1, "kept")]).await;
+    let store = Store::in_memory().unwrap();
+    let gone = serde_json::from_value(task_json(2, "gone")).unwrap();
+    store.upsert_tasks(vec![gone]).await.unwrap();
+    let (sync, mut rx) = engine(&server, &store);
+
+    for expected in [vec![vec!["gone".to_string()]], Vec::new()] {
+        sync.pull().await.unwrap();
+        let named: Vec<Vec<String>> = events(&mut rx)
+            .into_iter()
+            .filter_map(|event| match event {
+                SyncEvent::Vanished { titles } => Some(titles),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(named, expected);
+    }
 }

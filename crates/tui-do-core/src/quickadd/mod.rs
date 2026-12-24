@@ -418,6 +418,20 @@ pub fn parse_due(input: &str, now: &ZonedDateTime) -> Option<jiff::Timestamp> {
         .map(|found| found.at)
 }
 
+/// [`parse_due`], for a field that holds a start date, which begins its day.
+#[must_use]
+pub fn parse_start(input: &str, now: &ZonedDateTime) -> Option<jiff::Timestamp> {
+    dates::find(
+        &words::split(&format!("start {input}")),
+        now,
+        dates::Keyword::Given,
+    )
+    .into_iter()
+    .rev()
+    .find(|found| found.field == DateField::Start)
+    .map(|found| found.at)
+}
+
 /// A stored due date as the text a field that edits it starts with, which is what
 /// [`parse_due`] reads back: the edit form's Due and the `d` prompt (BUG-30).
 ///
@@ -434,11 +448,21 @@ pub fn parse_due(input: &str, now: &ZonedDateTime) -> Option<jiff::Timestamp> {
 /// parser has no syntax for an offset to disambiguate it with.
 #[must_use]
 pub fn due_text(due: Option<jiff::Timestamp>, now: &ZonedDateTime) -> String {
-    let Some(due) = due else {
+    date_text(DateField::Due, due, now)
+}
+
+/// [`due_text`] for a start date, which [`parse_start`] reads back.
+#[must_use]
+pub fn start_text(start: Option<jiff::Timestamp>, now: &ZonedDateTime) -> String {
+    date_text(DateField::Start, start, now)
+}
+
+fn date_text(field: DateField, at: Option<jiff::Timestamp>, now: &ZonedDateTime) -> String {
+    let Some(at) = at else {
         return String::new();
     };
-    let local = due.to_zoned_datetime(now.time_zone().clone());
-    if (local.hour(), local.minute()) == DateField::Due.default_time() {
+    let local = at.to_zoned_datetime(now.time_zone().clone());
+    if (local.hour(), local.minute()) == field.default_time() {
         local.strftime("%Y-%m-%d").to_string()
     } else {
         local.strftime("%Y-%m-%d at %H:%M").to_string()
@@ -1362,6 +1386,17 @@ mod tests {
             let text = due_text(Some(due), &now());
             assert_eq!(parse_due(&text, &now()), Some(due), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_start_field_begins_the_day_and_reads_back() {
+        let start = parse_start("2027-03-10", &now()).unwrap();
+        assert_eq!(start.to_string(), "2027-03-10T05:00:00Z");
+        assert_eq!(start_text(Some(start), &now()), "2027-03-10");
+        assert_eq!(parse_start("start 2027-03-10", &now()), Some(start));
+        let at_two = parse_start("2027-03-10 at 14:00", &now());
+        assert_eq!(start_text(at_two, &now()), "2027-03-10 at 14:00");
+        assert_eq!(parse_start("soonish", &now()), None);
     }
 
     #[test]

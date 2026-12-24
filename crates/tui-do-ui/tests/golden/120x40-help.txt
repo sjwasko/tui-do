@@ -13,12 +13,13 @@ Proje┌Keys──────────────────────�
      │  G / End     Jump to the bottom                         o           Open a link in the selected task      │
      │  Tab         Focus the next pane                        m           Move to another project               │
      │  S-Tab       Focus the previous pane                    l           Add or remove labels                  │
-     │  Esc         Back to the list, then out of a search     Space       Configured quick actions              │
-     │  g p         Go to a project                            x / Del     Delete the task                       │
-     │  g a         Go to a label                              U           Undo the last change                  │
-     │  /           Search the current list                    C-r         Redo                                  │
-     │  Enter       Open the selected task                                                                       │
-     │  u           Open the task's project                  View                                                │
+     │  Esc         Back to the list, then out of a search     c           Read or add comments                  │
+     │  g p         Go to a project                            Space       Configured quick actions              │
+     │  g a         Go to a label                              x / Del     Delete the task                       │
+     │  /           Search the current list                    U           Undo the last change                  │
+     │  Enter       Open the selected task                     C-r         Redo                                  │
+     │  u           Open the task's project                                                                      │
+     │                                                       View                                                │
      │                                                         z s         Show or hide the sidebar              │
      │                                                         z p         Show or hide the preview pane         │
      │                                                         z d         Show or hide completed tasks          │
@@ -32,7 +33,6 @@ Proje┌Keys──────────────────────�
      │                                                         ?           Show this help                        │
      │                                                         q / C-c     Quit                                  │
      └───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-                       │                                                        │
                        │                                                        │
                        │                                                        │
                        │                                                        │

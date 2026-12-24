@@ -122,6 +122,7 @@ pub async fn run(config: Config, config_path: std::path::PathBuf) -> anyhow::Res
     let mut model = Model::new(&config, scope, now(), size);
     model.theme = Theme::new(color_depth());
     model.url_action = url_action();
+    model.version = crate::VERSION.to_string();
     if keys_notice_owed(&store).await {
         model
             .modals
@@ -271,6 +272,34 @@ struct LoopTx {
     /// This runtime's read gates (BUG-23). Made with the channel, so two loops in one
     /// process never share a queued request, its store or its sender.
     reads: Arc<coalesce::Reads>,
+    /// Whether the input thread may read the terminal.
+    input: Arc<InputGate>,
+}
+
+/// Keeps the input thread off the terminal while the user's editor has it: two programs
+/// reading one terminal each get some of the keys.
+#[derive(Debug, Default)]
+struct InputGate {
+    closed: AtomicBool,
+    reading: Mutex<()>,
+}
+
+impl InputGate {
+    /// Stop the reads, returning once none is under way: [`INPUT_POLL`] at most.
+    fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        drop(self.reading.lock());
+    }
+
+    fn open(&self) {
+        self.closed.store(false, Ordering::SeqCst);
+    }
+
+    /// Run `read`, unless the gate is closed.
+    fn read<T>(&self, read: impl FnOnce() -> T) -> Option<T> {
+        let _reading = self.reading.lock();
+        (!self.closed.load(Ordering::SeqCst)).then(read)
+    }
 }
 
 /// The loop's end of [`LoopTx`].
@@ -291,6 +320,7 @@ impl LoopTx {
                 fatal,
                 signals,
                 reads: Arc::default(),
+                input: Arc::default(),
             },
             LoopRx {
                 msg: msg_rx,
@@ -425,7 +455,12 @@ async fn event_loop<B: ratatui::backend::Backend>(
             effects.extend(update(model, next));
         }
         for effect in effects {
-            perform(effect, store, sync, tx);
+            match effect {
+                Effect::OpenEditor { title, description } => {
+                    lend_to_editor(model, guard, tx, title, description).await?;
+                }
+                effect => perform(effect, store, sync, tx),
+            }
         }
         if !model.running {
             break;
@@ -433,6 +468,51 @@ async fn event_loop<B: ratatui::backend::Backend>(
         guard.draw(|frame| view(model, frame))?;
     }
     Ok(Exit::Quit)
+}
+
+/// Give the terminal to the user's editor, and the form what it saved.
+///
+/// The one effect the loop waits for: with the terminal lent out there is nothing to draw
+/// on and no key to read. Sync carries on, and its news waits in the channel.
+async fn lend_to_editor<B: ratatui::backend::Backend>(
+    model: &mut Model,
+    guard: &mut TerminalGuard<B>,
+    tx: &LoopTx,
+    title: String,
+    description: String,
+) -> anyhow::Result<()> {
+    // The form may have been closed by a key read in the same batch.
+    if !matches!(model.modals.last(), Some(tui_do_ui::Modal::Edit(_))) {
+        return Ok(());
+    }
+    // An editor that leaves the terminal's own Ctrl-C on would otherwise end tui-do with
+    // it, and the form's unsaved text.
+    #[cfg(unix)]
+    let _interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
+    tx.input.close();
+    if !guard.lend() {
+        return Ok(());
+    }
+    let edited = tokio::task::spawn_blocking(move || {
+        let editor = editor::ShellEditor::from_env("nothing was changed");
+        editor::revise(&editor, &title, &description)
+    })
+    .await;
+    guard.take_back()?;
+    tx.input.open();
+    // Its news of a resize went to the editor.
+    if let Some((width, height)) = guard.size() {
+        update(model, Msg::Resize(width, height));
+    }
+    update(
+        model,
+        match edited {
+            Ok(Ok((title, description))) => Msg::Composed { title, description },
+            Ok(Err(error)) => Msg::EffectFailed(error.to_string()),
+            Err(error) => Msg::EffectFailed(format!("the editor could not be run: {error}")),
+        },
+    );
+    Ok(())
 }
 
 /// Execute one effect, off the render loop.
@@ -1116,7 +1196,11 @@ fn read_input(
     mut events: impl FnMut(Duration) -> io::Result<Option<crossterm::event::Event>>,
 ) {
     while !stop.load(Ordering::SeqCst) {
-        let msg = match events(INPUT_POLL) {
+        let Some(event) = tx.input.read(|| events(INPUT_POLL)) else {
+            std::thread::sleep(INPUT_POLL);
+            continue;
+        };
+        let msg = match event {
             Ok(Some(crossterm::event::Event::Key(key))) => Msg::Key(key),
             Ok(Some(crossterm::event::Event::Resize(width, height))) => Msg::Resize(width, height),
             Ok(_) => continue,
@@ -1693,7 +1777,7 @@ pub async fn add(
         &store,
         built,
         &mode,
-        &editor::ShellEditor::from_env(),
+        &editor::ShellEditor::from_env("nothing was added"),
         &project,
     )
     .await?;

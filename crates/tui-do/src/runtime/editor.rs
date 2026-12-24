@@ -32,12 +32,15 @@ pub(crate) trait Editor {
 #[derive(Debug, Clone)]
 pub(crate) struct ShellEditor {
     command: String,
+    /// What did not happen if the editor fails: `nothing was added`.
+    refused: &'static str,
 }
 
 impl ShellEditor {
     /// The editor this environment names.
-    pub(crate) fn from_env() -> Self {
+    pub(crate) fn from_env(refused: &'static str) -> Self {
         Self {
+            refused,
             command: editor_command(std::env::var("VISUAL").ok(), std::env::var("EDITOR").ok()),
         }
     }
@@ -65,12 +68,13 @@ impl Editor for ShellEditor {
             .with_context(|| format!("could not start the editor `{}`", self.command))?;
         if !status.success() {
             anyhow::bail!(
-                "the editor `{}` {}, so nothing was added",
+                "the editor `{}` {}, so {}",
                 self.command,
                 match status.code() {
                     Some(code) => format!("exited with status {code}"),
                     None => "was stopped by a signal".to_string(),
-                }
+                },
+                self.refused
             );
         }
         Ok(())
@@ -244,14 +248,8 @@ impl Drop for Scratch {
 /// The temporary file could not be made or read, the editor failed or exited non-zero,
 /// or what was written is not a description `description::normalise` accepts.
 pub(crate) fn compose(editor: &dyn Editor, header: &Header) -> anyhow::Result<Composed> {
-    use tui_do_core::description::{normalise, DescriptionError};
-    let scratch = Scratch::create(&header.template())?;
-    editor.edit(&scratch.path)?;
-    let written = std::fs::read(&scratch.path)
-        .with_context(|| format!("could not read {}", scratch.path.display()))?;
-    let written = String::from_utf8(written)
-        .map_err(|error| DescriptionError::NotUtf8(error.utf8_error().valid_up_to()))?
-        .replace("\r\n", "\n");
+    use tui_do_core::description::normalise;
+    let written = edited(editor, &header.template())?;
     let (body, found) = cut(&written);
     // The body, not the file, goes through the checks: the help below the scissors is
     // the template's, and must not count towards the cap.
@@ -259,6 +257,66 @@ pub(crate) fn compose(editor: &dyn Editor, header: &Header) -> anyhow::Result<Co
         text: normalise(body.into_bytes())?,
         scissors_missing: !found,
     })
+}
+
+/// Run `editor` on a temporary file holding `contents`, and return what it holds after.
+fn edited(editor: &dyn Editor, contents: &str) -> anyhow::Result<String> {
+    use tui_do_core::description::DescriptionError;
+    let scratch = Scratch::create(contents)?;
+    editor.edit(&scratch.path)?;
+    let written = std::fs::read(&scratch.path)
+        .with_context(|| format!("could not read {}", scratch.path.display()))?;
+    Ok(String::from_utf8(written)
+        .map_err(|error| DescriptionError::NotUtf8(error.utf8_error().valid_up_to()))?
+        .replace("\r\n", "\n"))
+}
+
+/// Open `editor` on a task's title and description, and return both as they were left.
+///
+/// The title is the first line and nothing else: with it cleared the answer is an empty
+/// title, never the description's first line. Blank lines around the description are the
+/// template's and go, except that a description nobody changed keeps its own.
+///
+/// # Errors
+/// As [`compose`].
+pub(crate) fn revise(
+    editor: &dyn Editor,
+    title: &str,
+    description: &str,
+) -> anyhow::Result<(String, String)> {
+    let written = edited(
+        editor,
+        &format!(
+            "{title}\n\n{description}\n{SCISSORS}\n\
+             # Do not modify or remove the line above.\n\
+             # Everything below it will be ignored.\n\
+             #\n\
+             # The first line is the title and the rest is the description. They go back\n\
+             # to the edit form, where Ctrl-S saves. Exit the editor with an error\n\
+             # (:cq in vim) to change nothing.\n"
+        ),
+    )?;
+    let (first, rest) = written.split_once('\n').unwrap_or((&written, ""));
+    let below = |text: &str| {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let end = lines.iter().position(|line| line.trim_end() == SCISSORS);
+        let lines = &lines[..end.unwrap_or(lines.len())];
+        let filled = |line: &&str| !line.trim().is_empty();
+        match (
+            lines.iter().position(filled),
+            lines.iter().rposition(filled),
+        ) {
+            (Some(start), Some(end)) => lines[start..=end].join("\n"),
+            _ => String::new(),
+        }
+    };
+    let revised = below(rest);
+    let revised = if revised == below(description) {
+        description.to_string()
+    } else {
+        tui_do_core::description::normalise(revised.into_bytes())?
+    };
+    Ok((first.trim().to_string(), revised))
 }
 
 #[cfg(test)]
@@ -559,6 +617,7 @@ pub(crate) mod tests {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let editor = ShellEditor {
+            refused: "nothing was added",
             command: format!("'{}' --wait", script.display()),
         };
         // The script replaced the whole file, scissors and all, so all of it is kept.
@@ -571,6 +630,7 @@ pub(crate) mod tests {
         );
 
         let failing = ShellEditor {
+            refused: "nothing was added",
             command: "false".to_string(),
         };
         let error = compose(&failing, &header()).unwrap_err();
@@ -579,5 +639,37 @@ pub(crate) mod tests {
             "{error}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_revised_task_is_its_first_line_and_the_rest() {
+        let revise = |writes: &str| {
+            super::revise(&FakeEditor::writing(writes), "Old", "first\nsecond\n").unwrap()
+        };
+        let cases = [
+            (
+                format!("New\n\nbody\n\nmore\n\n{SCISSORS}\nhelp"),
+                "New",
+                "body\n\nmore",
+            ),
+            // A cleared title does not promote the description's first line.
+            (format!("\n\nbody\n{SCISSORS}\n"), "", "body"),
+            (format!("New\n{SCISSORS}\n"), "New", ""),
+            // Only the title changed, so the description keeps its own last newline.
+            (
+                format!("New\n\nfirst\nsecond\n\n{SCISSORS}\n"),
+                "New",
+                "first\nsecond\n",
+            ),
+            ("New\r\n\r\nbody".to_string(), "New", "body"),
+        ];
+        for (writes, title, description) in cases {
+            assert_eq!(
+                revise(&writes),
+                (title.to_string(), description.to_string()),
+                "{writes:?}"
+            );
+        }
+        assert!(super::revise(&FakeEditor::failing(), "Old", "").is_err());
     }
 }

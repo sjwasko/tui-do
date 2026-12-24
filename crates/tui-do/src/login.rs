@@ -97,7 +97,9 @@ pub(crate) fn run(
     println!();
     println!("It needs these permission groups, and `other → user` is the one that stops");
     println!("tui-do dead if it is missing — see {PERMISSIONS_URL}");
-    println!("  other → user, tasks, tasks_labels, labels, projects, projects_views");
+    println!(
+        "  other → user, tasks, tasks_labels, tasks_comments, labels, projects, projects_views"
+    );
     println!();
 
     if !no_browser {

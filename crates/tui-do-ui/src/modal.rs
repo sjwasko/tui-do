@@ -462,6 +462,8 @@ pub enum Modal {
     Due(DueState),
     /// Ticking labels on and off one task.
     Labels(LabelsState),
+    /// Reading one task's comments and adding to them.
+    Comments(CommentsState),
     /// Renaming or recolouring one label.
     LabelEdit(LabelEditState),
     /// Asking whether to make the labels a task line named and the server has not got.
@@ -496,6 +498,14 @@ pub enum Submission {
     Add(String),
     /// Apply this filled-in edit form.
     Edited(Box<EditDraft>),
+    /// Open the user's editor on the edit form's title and description. Always an
+    /// [`Outcome::Update`]: what the editor saves goes back into the form.
+    Compose {
+        /// The title field.
+        title: String,
+        /// The description field.
+        description: String,
+    },
     /// Set `task`'s priority to `value`, 0 to 5.
     ///
     /// This and the three like it name the task the dialog was opened on, not whichever
@@ -514,6 +524,14 @@ pub enum Submission {
         task: TaskId,
         /// What was typed, against what was prefilled.
         due: Prefilled,
+    },
+    /// Add this comment to `task`. Always an [`Outcome::Update`]: the box stays open, so
+    /// what was sent is seen in the thread.
+    Comment {
+        /// The task the box was opened on.
+        task: TaskId,
+        /// What was typed.
+        text: String,
     },
     /// Make `chosen`, exactly these, `task`'s labels.
     Labels {
@@ -591,6 +609,8 @@ pub enum EditField {
     Priority,
     /// Anything the quick-add parser understands: `tomorrow`, `24/12/2026`, `friday`.
     Due,
+    /// The same, for the day the task starts.
+    Start,
     /// A project name, resolved the way `+project` is.
     Project,
     /// Comma-separated label names, resolved the way `*label` is. A name with a comma in
@@ -600,11 +620,12 @@ pub enum EditField {
 
 impl EditField {
     /// Every field, in the order they are shown and tabbed through.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Title,
         Self::Description,
         Self::Priority,
         Self::Due,
+        Self::Start,
         Self::Project,
         Self::Labels,
     ];
@@ -617,6 +638,7 @@ impl EditField {
             Self::Description => "Description",
             Self::Priority => "Priority",
             Self::Due => "Due",
+            Self::Start => "Start",
             Self::Project => "Project",
             Self::Labels => "Labels",
         }
@@ -653,6 +675,10 @@ pub struct EditState {
     pub due: TextInput,
     /// The due date the form was opened with, as text; see [`Prefilled`].
     pub due_prefill: String,
+    /// The start-date field.
+    pub start: TextInput,
+    /// The start date the form was opened with, as text; see [`Prefilled`].
+    pub start_prefill: String,
     /// The project field.
     pub project: TextInput,
     /// The project name the form was opened with.
@@ -684,12 +710,15 @@ impl EditState {
     pub fn new(task: &Task, project_name: &str, now: &ZonedTime) -> Self {
         let labels = join_label_names(task.labels.iter().map(|label| label.title.as_str()));
         let due = quickadd::due_text(task.due_date.get(), now);
+        let start = quickadd::start_text(task.start_date.get(), now);
         Self {
             title: TextInput::new(task.title.clone()),
             description: TextInput::multiline(task.description.clone()),
             priority: TextInput::new(task.priority.to_string()),
             due: TextInput::new(due.clone()),
             due_prefill: due,
+            start: TextInput::new(start.clone()),
+            start_prefill: start,
             project: TextInput::new(project_name.to_string()),
             project_was: project_name.to_string(),
             labels: TextInput::new(labels.clone()),
@@ -738,6 +767,7 @@ impl EditState {
             EditField::Description => &mut self.description,
             EditField::Priority => &mut self.priority,
             EditField::Due => &mut self.due,
+            EditField::Start => &mut self.start,
             EditField::Project => &mut self.project,
             EditField::Labels => &mut self.labels,
         }
@@ -751,6 +781,7 @@ impl EditState {
             EditField::Description => &self.description,
             EditField::Priority => &self.priority,
             EditField::Due => &self.due,
+            EditField::Start => &self.start,
             EditField::Project => &self.project,
             EditField::Labels => &self.labels,
         }
@@ -766,6 +797,7 @@ impl EditState {
             description: self.description.value().to_string(),
             priority: self.priority.value().trim().to_string(),
             due: Prefilled::new(self.due.value(), &self.due_prefill),
+            start: Prefilled::new(self.start.value(), &self.start_prefill),
             project: self.project.value().trim().to_string(),
             project_was: self.project_was.trim().to_string(),
             labels: self.labels.value().to_string(),
@@ -884,6 +916,8 @@ pub struct EditDraft {
     pub priority: String,
     /// The due date, as typed and as prefilled.
     pub due: Prefilled,
+    /// The start date, as typed and as prefilled.
+    pub start: Prefilled,
     /// The project name, as typed.
     pub project: String,
     /// The project name the form was opened with, to tell an untouched field from a
@@ -904,6 +938,12 @@ impl ModalView for EditState {
             // form that saved on Enter could not hold a second line.
             KeyCode::Char('s') if key.mods.contains(KeyModifiers::CONTROL) => {
                 Outcome::Submit(Submission::Edited(Box::new(self.draft())))
+            }
+            KeyCode::Char('e') if key.mods.contains(KeyModifiers::CONTROL) => {
+                Outcome::Update(Submission::Compose {
+                    title: self.title.value().to_string(),
+                    description: self.description.value().to_string(),
+                })
             }
             KeyCode::Tab => {
                 self.focus = self.focus.step(true);
@@ -940,7 +980,7 @@ impl ModalView for EditState {
     }
 
     fn title(&self) -> String {
-        "Edit task  —  Tab moves, Ctrl-S saves, Esc cancels".to_string()
+        "Edit task  —  Ctrl-S saves, Esc cancels, Tab moves, Ctrl-E editor".to_string()
     }
 }
 
@@ -1122,6 +1162,68 @@ impl ModalView for DueState {
 
     fn title(&self) -> String {
         "Due date".to_string()
+    }
+}
+
+/// One task's comments, with a line to type another into.
+///
+/// Holds no comments itself: the thread is drawn from the task, so one that arrives with a
+/// sync appears in the open box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentsState {
+    /// The task this box was opened on.
+    pub task: TaskId,
+    /// What has been typed.
+    pub input: TextInput,
+    /// How many lines the thread is scrolled up from its newest.
+    pub up: u16,
+    title: String,
+}
+
+impl CommentsState {
+    /// The box for one task, showing its newest comment.
+    #[must_use]
+    pub fn new(task: &Task) -> Self {
+        Self {
+            task: task.id,
+            input: TextInput::new(""),
+            up: 0,
+            title: crate::rows::truncate(&task.title, 50),
+        }
+    }
+}
+
+impl ModalView for CommentsState {
+    fn handle(&mut self, key: Key) -> Outcome {
+        /// Lines moved by PgUp and PgDn.
+        const PAGE: u16 = 10;
+        match key.code {
+            KeyCode::Esc => return Outcome::Dismiss,
+            KeyCode::Enter => {
+                let text = self.input.value().trim().to_string();
+                if !text.is_empty() {
+                    self.input = TextInput::new("");
+                    self.up = 0;
+                    return Outcome::Update(Submission::Comment {
+                        task: self.task,
+                        text,
+                    });
+                }
+            }
+            // `update` holds these to what there is to scroll.
+            KeyCode::Up => self.up = self.up.saturating_add(1),
+            KeyCode::Down => self.up = self.up.saturating_sub(1),
+            KeyCode::PageUp => self.up = self.up.saturating_add(PAGE),
+            KeyCode::PageDown => self.up = self.up.saturating_sub(PAGE),
+            _ => {
+                self.input.press(key);
+            }
+        }
+        Outcome::Consumed
+    }
+
+    fn title(&self) -> String {
+        format!("Comments — {}", self.title)
     }
 }
 
@@ -2026,6 +2128,7 @@ impl Modal {
             Self::Priority(state) => state,
             Self::Due(state) => state,
             Self::Labels(state) => state,
+            Self::Comments(state) => state,
             Self::LabelEdit(state) => state,
             Self::ConfirmLabels(state) => state,
             Self::QuickActions(state) => state,
@@ -2053,6 +2156,7 @@ impl Modal {
             Self::Priority(state) => swap(&mut state.task),
             Self::Due(state) => swap(&mut state.task),
             Self::Labels(state) => swap(&mut state.task),
+            Self::Comments(state) => swap(&mut state.task),
             Self::QuickActions(state) => swap(&mut state.task),
             Self::Edit(state) => swap(&mut state.before.id),
             Self::ConfirmLabels(state) => {
@@ -2088,6 +2192,7 @@ impl Modal {
             Self::Priority(state) => state.title(),
             Self::Due(state) => state.title(),
             Self::Labels(state) => state.title(),
+            Self::Comments(state) => state.title(),
             Self::LabelEdit(state) => state.title(),
             Self::ConfirmLabels(state) => state.title(),
             Self::QuickActions(state) => state.title(),

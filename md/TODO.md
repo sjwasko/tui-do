@@ -19,9 +19,9 @@ Last touched 2026-12-24.
 >
 > **Order agreed 2026-12-24:** v1.2.3 fixes BUG-36 to BUG-39. Then **comments** and the
 > **Due soon view** (item 16) for v1.3.0.
-> Proposed beside it, and not yet agreed one by one: the due date kept in narrow windows
-> (at 45 columns the list shows title, project and labels), start date in the edit form, a
-> message when a task was deleted elsewhere, and item 14's Ctrl-E. Subtasks are proposed for
+> Also built for it, 2026-12-24: the due date kept in narrow windows, start date in the edit
+> form, a message when a task was deleted elsewhere, item 14's Ctrl-E, and the version on
+> screen. Subtasks are proposed for
 > v1.4.0. Standalone mode needs a design note first.
 
 > **Decided 2026-11-09: tui-do will not build an MCP server.** Vikunja has released an
@@ -150,7 +150,8 @@ nothing, so it can be deleted whenever convenient. 3a should start from a fresh 
 - **Standalone mode.** The largest owed item, wants a design note before code, and has one
   unanswered question that determines all the others ("does the outbox stay armed?"). No
   demand signal.
-- **Comments and subtasks.** Publicly owed, genuinely not asked for, and `PLAN.md` has
+- **Comments and subtasks.** *(Comments: reading and adding built 2026-12-24 on
+  `v1.3-comments`, for v1.3.0. Editing and deleting them is not.)* Publicly owed, genuinely not asked for, and `PLAN.md` has
   already reasoned out why deferring loses nothing — `related_tasks` is measured as *not*
   replaced from an update body, so the data survives while they wait.
 
@@ -742,7 +743,7 @@ terminal application; the terminal's own mouse selection copies only the part of
 scrolled field that is on screen, and cannot cut. The interface does not enable bracketed
 paste, so a paste arrives as keystrokes and a pasted newline acts as Enter. Two pieces:
 
-1. **Ctrl-E in the edit form opens the task in `$VISUAL`/`$EDITOR`**, title on the first
+1. *(built 2026-12-24)* **Ctrl-E in the edit form opens the task in `$VISUAL`/`$EDITOR`**, title on the first
    line and description below, the way `tui-do add --edit` does (`runtime::editor`). This
    is the fix for the case that found it, and for long descriptions generally. It is a
    runtime effect, not `tui-do-ui` work: the terminal has to be handed over and taken back.
@@ -1335,7 +1336,7 @@ they are commitments rather than ideas.
 |---|---|
 | macOS port | **done** — `v1.0.1`, plus a Homebrew tap. Item 2 is the remaining honesty gap |
 | Agentic AI | `tui-do add` with `--dry-run`/`--tokens` and `skills/tui-do/SKILL.md`. 3a dropped 2026-12-24; the README points to Vikunja's MCP server for the rest. **No MCP server** (decided 2026-11-09) — Vikunja's official one covers that, and a follow-up on the forum should say so |
-| Comments | not started |
+| Comments | read and add, for v1.3.0; no edit or delete |
 | Subtasks | not started |
 | WSL support | not started; Windows is currently answered with "use WSL". *Decided 2026-11-10: left as is for v1.2.0.* Untested; the likely gap is `o`, which sees WSLg's display and tries `xdg-open` rather than copying |
 | A standalone version, with no Vikunja backend | not started, and the largest of these by far — it means a second source of truth behind the store, and it should get a design note before any code |
