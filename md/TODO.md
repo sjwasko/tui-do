@@ -17,7 +17,8 @@ Last touched 2026-12-24.
 > Vikunja's own MCP server is the better way for an agent to read, complete and move tasks,
 > and the README now sends people there (<https://vikunja.io/help/mcp/>). `tui-do add` stays.
 >
-> **Order agreed 2026-12-24:** v1.2.3 fixes BUG-36 to BUG-39. Then **comments** for v1.3.0.
+> **Order agreed 2026-12-24:** v1.2.3 fixes BUG-36 to BUG-39. Then **comments** and the
+> **Due soon view** (item 16) for v1.3.0.
 > Proposed beside it, and not yet agreed one by one: the due date kept in narrow windows
 > (at 45 columns the list shows title, project and labels), start date in the edit form, a
 > message when a task was deleted elsewhere, and item 14's Ctrl-E. Subtasks are proposed for
@@ -759,11 +760,13 @@ dates and the local-day rules of BUG-20. So this wants a short design note first
 library, whether the public types of the published crates change (a major version), and how
 the daylight-saving tests carry over.
 
-**16. A Due soon view.** *(raised 2026-12-24; the design is proposed, not agreed)*
+**16. A Due soon view.** *(raised and agreed 2026-12-24, for v1.3.0)*
 A built-in sidebar entry beside All tasks and Favorites: open tasks from every project that
 are overdue or due within seven days, soonest first, with a count. A `Scope` variant and a
 due-before field on `TaskFilter`, read from the local store, so it works offline and changes
-nothing on the server.
+nothing on the server. Seven days is fixed; it becomes a setting only if someone wants to
+change it. The count turns red when anything is overdue. Test the day boundary at midnight
+and across a daylight-saving change (BUG-20).
 
 ## Auth and credentials
 
