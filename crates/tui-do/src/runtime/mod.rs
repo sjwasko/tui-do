@@ -3320,7 +3320,7 @@ mod tests {
         let sync = Arc::new(Sync::new(client, store.clone()));
 
         let panicked = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            let mut push = Box::pin(sync.push());
+            let mut push = std::pin::pin!(sync.push());
             let _ = push
                 .as_mut()
                 .poll(&mut TaskContext::from_waker(std::task::Waker::noop()));
