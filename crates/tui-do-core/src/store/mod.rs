@@ -44,7 +44,10 @@ pub use state::{
     refused_create, CURRENT_USER, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL, LAST_RECONCILE,
     PAGE_CAP,
 };
-pub use tasks::{ProjectCounts, ServerApply, TaskCount, TaskFilter, TaskOrder, TaskSort};
+pub use tasks::{
+    due_soon_before, ProjectCounts, ServerApply, TaskCount, TaskFilter, TaskOrder, TaskSort,
+    DUE_SOON_DAYS,
+};
 
 /// A handle to the local store.
 ///

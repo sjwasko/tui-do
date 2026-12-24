@@ -1,12 +1,12 @@
 tui-do  Work › List  Table (soon)  Kanban (soon)                                              ⟳ synced 2m ago
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
   All tasks        4 │ Title                                  Project            Labels           Due
-  Favorites        2 │ !!!!! Fix the token refresh that drop… Work                urgent …        2 days ago
-Projects             │ !!! Ship the release                   Work                                Tomorrow
-▾ Home             1 │ Renew the passport                     Home                backend         Sep 23
-    Errands          │ A task with no date at all             Work                                —
+  Due soon         2 │ !!!!! Fix the token refresh that drop… Work                urgent …        2 days ago
+  Favorites        2 │ !!! Ship the release                   Work                                Tomorrow
+Projects             │ Renew the passport                     Home                backend         Sep 23
+▾ Home             1 │ A task with no date at all             Work                                —
+    Errands          │
   Work             3 │
-                     │
                      │
                      │
                      │

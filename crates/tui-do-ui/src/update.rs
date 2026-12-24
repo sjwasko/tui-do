@@ -8,7 +8,9 @@
 use tui_do_core::config::{QuickAction, QuickActionKind};
 use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskId, User};
 use tui_do_core::quickadd;
-use tui_do_core::store::{is_provisional_label, Mutation, ProjectCounts, Subject};
+use tui_do_core::store::{
+    due_soon_before, is_provisional_label, Mutation, ProjectCounts, Subject, TaskSort,
+};
 use tui_do_core::sync::{Phase, Stage};
 use tui_do_core::SyncEvent;
 use tui_do_core::ZonedTime;
@@ -44,6 +46,11 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::Tick(now) => {
+            // What is overdue changes by the minute and what is due soon at midnight, with
+            // nothing written to say so. One small local read a minute keeps both right.
+            let minute = |at: &ZonedTime| at.timestamp().as_second().div_euclid(60);
+            let new_minute = minute(&now) != minute(&model.now);
+            let new_day = now.date() != model.now.date();
             model.now = now;
             if let Some(toast) = &mut model.status.toast {
                 toast.ticks = toast.ticks.saturating_sub(1);
@@ -51,7 +58,14 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
                     model.status.toast = None;
                 }
             }
-            Vec::new()
+            let mut effects = Vec::new();
+            if new_day && model.query.scope == Scope::DueSoon {
+                effects.extend(reload_tasks(model));
+            }
+            if new_minute {
+                effects.push(Effect::LoadCounts);
+            }
+            effects
         }
         Msg::TasksLoaded { id, tasks } => {
             // An answer to a query the user has already moved on from. Dropping it is the
@@ -1196,6 +1210,7 @@ fn select_target(model: &mut Model, target: SidebarTarget) -> Vec<Effect> {
     keep_sidebar_visible(model);
     let scope = match target {
         SidebarTarget::AllTasks => Scope::All,
+        SidebarTarget::DueSoon => Scope::DueSoon,
         SidebarTarget::Favorites => Scope::Favorites,
         SidebarTarget::Project(id) => Scope::Project(id),
     };
@@ -1207,6 +1222,7 @@ fn show(model: &mut Model, scope: Scope) -> Vec<Effect> {
     model.query.scope = scope;
     model.sidebar.selected = match scope {
         Scope::Project(id) => SidebarTarget::Project(id),
+        Scope::DueSoon => SidebarTarget::DueSoon,
         Scope::Favorites => SidebarTarget::Favorites,
         Scope::All => SidebarTarget::AllTasks,
         // A label filter is not a place in the tree; leave the highlight where it was.
@@ -1243,10 +1259,17 @@ fn switch_layout(model: &mut Model, delta: isize) -> Vec<Effect> {
 fn reload_tasks(model: &mut Model) -> Vec<Effect> {
     model.query_id = model.query_id.next();
     model.data.loading = true;
+    let due_soon = model.query.scope == Scope::DueSoon;
+    model.query.due_before = due_soon.then(|| due_soon_before(&model.now));
     vec![Effect::LoadTasks {
         id: model.query_id,
         filter: model.query.filter(),
-        sort: model.query.sort,
+        // Soonest first whatever the layout sorts by: that order is what the list is for.
+        sort: if due_soon {
+            TaskSort::default()
+        } else {
+            model.query.sort
+        },
     }]
 }
 

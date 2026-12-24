@@ -134,6 +134,7 @@ fn header(model: &Model, frame: &mut Frame, area: Rect) {
 fn breadcrumb(model: &Model) -> String {
     match model.query.scope {
         Scope::All => "All tasks".to_string(),
+        Scope::DueSoon => "Due soon".to_string(),
         Scope::Favorites => "Favorites".to_string(),
         Scope::Project(id) => model
             .project(id)
@@ -209,6 +210,7 @@ fn sidebar_line(row: &SidebarRow, model: &Model, focused: bool, width: u16) -> L
             target,
             title,
             open,
+            alert,
             depth,
             has_children,
             collapsed,
@@ -245,7 +247,14 @@ fn sidebar_line(row: &SidebarRow, model: &Model, focused: bool, width: u16) -> L
             let line = Line::from(vec![
                 Span::styled(format!("{indent}{marker}{label}"), base),
                 Span::styled(" ".repeat(pad), base),
-                Span::styled(count, if selected { base } else { theme.muted() }),
+                Span::styled(
+                    count,
+                    match (selected, *alert) {
+                        (true, _) => base,
+                        (false, true) => theme.error(),
+                        (false, false) => theme.muted(),
+                    },
+                ),
             ]);
             if selected {
                 line.style(base)

@@ -75,7 +75,7 @@ fn loaded() -> Model {
             by_project: [(ProjectId(1), TaskCount { open: 3, done: 0 })]
                 .into_iter()
                 .collect(),
-            favorites: TaskCount::default(),
+            ..ProjectCounts::default()
         }),
     );
     model
@@ -228,12 +228,14 @@ fn moving_down_the_sidebar_shows_that_project_and_remembers_it() {
     press_code(&mut model, KeyCode::BackTab);
     assert_eq!(model.focus, Focus::Sidebar);
 
+    press(&mut model, 'j'); // Due soon
     let effects = press(&mut model, 'j');
     assert_eq!(model.query.scope, Scope::Project(ProjectId(1)));
     assert!(effects.contains(&Effect::RememberProject(Some(ProjectId(1)))));
     assert!(loaded_query(&effects).is_some());
 
     // Back to the top: "All tasks" is remembered as no project at all.
+    press(&mut model, 'k');
     let effects = press(&mut model, 'k');
     assert_eq!(model.query.scope, Scope::All);
     assert!(effects.contains(&Effect::RememberProject(None)));
@@ -243,6 +245,7 @@ fn moving_down_the_sidebar_shows_that_project_and_remembers_it() {
 fn collapsing_a_project_hides_its_children_and_expanding_restores_them() {
     let mut model = loaded();
     press_code(&mut model, KeyCode::BackTab);
+    press(&mut model, 'j'); // Due soon
     press(&mut model, 'j'); // Alpha, which has a child
     assert_eq!(model.query.scope, Scope::Project(ProjectId(1)));
 
@@ -5151,6 +5154,69 @@ fn a_query_admits_what_the_store_would_return_for_it() {
         ..Label::default()
     });
     assert!(query.admits(&open));
+}
+
+/// The model showing Due soon, reached the way a user does: one below All tasks.
+fn showing_due_soon() -> Model {
+    let mut model = loaded();
+    model.focus = Focus::Sidebar;
+    let effects = press(&mut model, 'j');
+    assert_eq!(model.query.scope, Scope::DueSoon);
+    assert_eq!(model.sidebar.selected, SidebarTarget::DueSoon);
+    // `here` is 24 August at UTC, so the window ends at midnight after the 31st.
+    let end: jiff::Timestamp = "2026-09-01T00:00:00Z".parse().unwrap();
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::LoadTasks { filter, sort, .. }
+                if filter.due_before == Some(end)
+                    && filter.project.is_none()
+                    && filter.done == Some(false)
+                    && sort.order == TaskOrder::DueDate
+        )),
+        "{effects:?}"
+    );
+    model
+}
+
+#[test]
+fn due_soon_lists_every_project_to_the_end_of_the_seventh_day() {
+    let model = showing_due_soon();
+    let mut soon = task(9, "soon");
+    assert!(!model.query.admits(&soon), "no due date");
+    soon.due_date = Some("2026-08-31T23:59:00Z".parse().unwrap()).into();
+    assert!(model.query.admits(&soon));
+    soon.due_date = Some("2026-09-01T00:00:00Z".parse().unwrap()).into();
+    assert!(!model.query.admits(&soon));
+}
+
+#[test]
+fn leaving_due_soon_takes_the_date_limit_off() {
+    let mut model = showing_due_soon();
+    press(&mut model, 'k');
+    assert_eq!(model.query.scope, Scope::All);
+    assert_eq!(model.query.filter().due_before, None);
+}
+
+#[test]
+fn due_soon_moves_on_at_midnight_and_its_count_every_minute() {
+    let mut model = showing_due_soon();
+    let mut tick = |at: &str| update(&mut model, Msg::Tick(at.parse().unwrap()));
+    assert!(tick("2026-08-24T12:00:59+00:00[UTC]").is_empty());
+    assert_eq!(
+        tick("2026-08-24T12:01:00+00:00[UTC]"),
+        [Effect::LoadCounts],
+        "a task may have become overdue"
+    );
+    let end: jiff::Timestamp = "2026-09-02T00:00:00Z".parse().unwrap();
+    let effects = tick("2026-08-25T00:00:00+00:00[UTC]");
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::LoadTasks { filter, .. } if filter.due_before == Some(end)
+        )),
+        "{effects:?}"
+    );
 }
 
 /// BUG-30: a reader at -05:00 on 2026-11-08, the day the bug was found.

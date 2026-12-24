@@ -509,7 +509,7 @@ fn perform(effect: Effect, store: &Store, sync: Option<&Arc<Sync>>, tx: &LoopTx)
             coalesce::coalesced(&tx.reads.counts, tx, (), move |()| {
                 let (store, tx) = (store.clone(), answer.clone());
                 async move {
-                    let msg = match store.project_task_counts().await {
+                    let msg = match store.project_task_counts(&now()).await {
                         Ok(counts) => Msg::CountsLoaded(counts),
                         Err(error) => Msg::StoreFailed(error.to_string()),
                     };

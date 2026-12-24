@@ -1,12 +1,12 @@
 tui-do  Work › List  Table (soon)  Kanban (soon)                                                                                                ⟳ synced 2m ago
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   All tasks                  4 │ Title                           Project         Labels        Due         │ Fix the token refresh that drops the cookie
-  Favorites                  2 │ !!!!! Fix the token refresh th… Work             urgent …     2 days ago  │ ───────────────────────────────────────────────────
-Projects                       │ !!! Ship the release            Work                          Tomorrow    │ Project  Work
-▾ Home                       1 │ Renew the passport              Home             backend      Sep 23      │ ID       WORK-42
-    Errands                    │ A task with no date at all      Work                          —           │ Due      2 days ago
-  Work                       3 │                                                                           │ Priority P5
-                               │                                                                           │ Labels    urgent  backend
+  Due soon                   2 │ !!!!! Fix the token refresh th… Work             urgent …     2 days ago  │ ───────────────────────────────────────────────────
+  Favorites                  2 │ !!! Ship the release            Work                          Tomorrow    │ Project  Work
+Projects                       │ Renew the passport              Home             backend      Sep 23      │ ID       WORK-42
+▾ Home                       1 │ A task with no date at all      Work                          —           │ Due      2 days ago
+    Errands                    │                                                                           │ Priority P5
+  Work                       3 │                                                                           │ Labels    urgent  backend
                                │                                                                           │
                                │                                                                           │ The refresh call needs the cookie set by POST
                                │                                                                           │ /login.

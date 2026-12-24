@@ -130,6 +130,8 @@ fn fixture(size: (u16, u16)) -> Model {
             .into_iter()
             .collect(),
             favorites: TaskCount { open: 2, done: 0 },
+            due_soon: 2,
+            overdue: 1,
         }),
     );
     model.status.last_sync = Some(here() - jiff::SignedDuration::from_mins(2));

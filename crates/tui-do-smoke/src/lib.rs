@@ -221,7 +221,7 @@ impl Harness {
             Effect::LoadCounts => {
                 let counts = self
                     .store
-                    .project_task_counts()
+                    .project_task_counts(&self.model.now)
                     .await
                     .expect("read the counts");
                 vec![Msg::CountsLoaded(counts)]

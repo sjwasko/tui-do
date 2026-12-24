@@ -372,6 +372,7 @@ impl Model {
             sidebar: SidebarState {
                 selected: match scope {
                     Scope::Project(id) => SidebarTarget::Project(id),
+                    Scope::DueSoon => SidebarTarget::DueSoon,
                     Scope::Favorites => SidebarTarget::Favorites,
                     _ => SidebarTarget::AllTasks,
                 },
@@ -383,6 +384,7 @@ impl Model {
                 ..Snapshot::default()
             },
             query: Query {
+                due_before: None,
                 scope,
                 // Deliberately not seeded from `view.default_filter`: that is a Vikunja
                 // filter expression such as `done = false && priority >= 3`, and the

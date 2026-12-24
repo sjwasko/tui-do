@@ -15,6 +15,8 @@ pub enum SidebarTarget {
     /// Every task in the store.
     #[default]
     AllTasks,
+    /// Overdue, or due in the next seven days.
+    DueSoon,
     /// Favourited tasks.
     Favorites,
     /// One project.
@@ -34,6 +36,8 @@ pub enum SidebarRow {
         title: String,
         /// Open tasks, drawn on the right.
         open: i64,
+        /// Whether the count is drawn as a warning: something in it is overdue.
+        alert: bool,
         /// How deep in the tree, for indentation.
         depth: u16,
         /// Whether it has children at all.
@@ -77,16 +81,30 @@ pub fn rows(projects: &[Project], counts: &ProjectCounts, state: &SidebarState) 
         target: SidebarTarget::AllTasks,
         title: "All tasks".to_string(),
         open: counts.by_project.values().map(|count| count.open).sum(),
+        alert: false,
         depth: 0,
         has_children: false,
         collapsed: false,
     }];
+
+    // Always there, even at zero: "nothing is due" is an answer, and a row that came and
+    // went would move everything under the cursor.
+    rows.push(SidebarRow::Target {
+        target: SidebarTarget::DueSoon,
+        title: "Due soon".to_string(),
+        open: counts.due_soon,
+        alert: counts.overdue > 0,
+        depth: 0,
+        has_children: false,
+        collapsed: false,
+    });
 
     if counts.favorites.total() > 0 {
         rows.push(SidebarRow::Target {
             target: SidebarTarget::Favorites,
             title: "Favorites".to_string(),
             open: counts.favorites.open,
+            alert: false,
             depth: 0,
             has_children: false,
             collapsed: false,
@@ -141,6 +159,7 @@ pub fn rows(projects: &[Project], counts: &ProjectCounts, state: &SidebarState) 
             target: SidebarTarget::Project(project.id),
             title: project.title.clone(),
             open: counts.for_project(project.id).open,
+            alert: false,
             depth,
             has_children: kids.is_some_and(|kids| !kids.is_empty()),
             collapsed,
@@ -193,7 +212,7 @@ mod tests {
     fn counts() -> ProjectCounts {
         ProjectCounts {
             by_project: HashMap::from([(ProjectId(1), TaskCount { open: 3, done: 1 })]),
-            favorites: TaskCount::default(),
+            ..ProjectCounts::default()
         }
     }
 
@@ -221,6 +240,7 @@ mod tests {
             titles(&rows),
             [
                 "All tasks",
+                "Due soon",
                 "Projects",
                 "Personal",
                 "Work",
@@ -252,6 +272,31 @@ mod tests {
         assert!(!titles.contains(&"Favorites".to_string()));
         assert!(!titles.contains(&"Old".to_string()));
         assert!(titles.contains(&"Work".to_string()));
+    }
+
+    #[test]
+    fn due_soon_is_always_there_and_warns_only_when_something_is_overdue() {
+        let due_soon = |due_soon, overdue| {
+            let counts = ProjectCounts {
+                due_soon,
+                overdue,
+                ..counts()
+            };
+            rows(&[], &counts, &SidebarState::default())
+                .into_iter()
+                .find_map(|row| match row {
+                    SidebarRow::Target {
+                        target: SidebarTarget::DueSoon,
+                        open,
+                        alert,
+                        ..
+                    } => Some((open, alert)),
+                    _ => None,
+                })
+        };
+        assert_eq!(due_soon(0, 0), Some((0, false)));
+        assert_eq!(due_soon(3, 0), Some((3, false)));
+        assert_eq!(due_soon(3, 1), Some((3, true)));
     }
 
     #[test]
