@@ -59,12 +59,12 @@ async fn scratch(name: &str, url: &str) -> PathBuf {
 }
 
 /// Run the binary off the test's own runtime, which the mock server needs to answer.
-async fn tui_do(dir: &Path, args: &[&str]) -> Output {
+async fn tui_do(dir: &Path, args: impl AsRef<[&str]>) -> Output {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tui-do"));
     command
         .env("TUI_DO_CONFIG", dir.join("config.yaml"))
         .env("TUI_DO_DB", dir.join("tui-do.db"))
-        .args(args)
+        .args(args.as_ref())
         .stdin(Stdio::null());
     tokio::task::spawn_blocking(move || command.output().expect("the binary runs"))
         .await
@@ -207,4 +207,66 @@ async fn a_named_user_is_sent_as_an_assignee() {
         body.contains(r#""assignees":[{"id":3,"#),
         "alice should be in the body by id, and nobody not at all: {body}"
     );
+}
+
+/// Answers each create with an id of its own, slowly enough for processes to overlap.
+struct Creates(std::sync::atomic::AtomicI64);
+
+impl wiremock::Respond for Creates {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let id = 41 + self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        json(
+            201,
+            &format!(r#"{{"id":{id},"project_id":1,"title":"task {id}"}}"#),
+        )
+        .set_delay(std::time::Duration::from_millis(100))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn five_adds_at_once_make_five_tasks() {
+    // BUG-36: each process drained the whole queue, and five made 17 to 25.
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/api/v1/projects/1/tasks"))
+        .respond_with(Creates(std::sync::atomic::AtomicI64::new(0)))
+        .expect(5)
+        .mount(&server)
+        .await;
+    let dir = scratch("add-five", &server.uri()).await;
+
+    let adds: [_; 5] = std::array::from_fn(|n| format!("Call {n} +Personal"));
+    let run = |n: usize| tui_do(&dir, vec!["add", adds[n].as_str()]);
+    let outputs = tokio::join!(run(0), run(1), run(2), run(3), run(4));
+    for output in [outputs.0, outputs.1, outputs.2, outputs.3, outputs.4] {
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(text(&output.stdout).contains("Sent."));
+    }
+    assert_eq!(tasks_in(&dir).await, 5);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_heard_by_another_process_is_still_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/api/v1/projects/1/tasks"))
+        .respond_with(
+            json(412, r#"{"code":2002,"message":"No thank you."}"#)
+                .set_delay(std::time::Duration::from_millis(200)),
+        )
+        .expect(3)
+        .mount(&server)
+        .await;
+    let dir = scratch("add-refused-elsewhere", &server.uri()).await;
+
+    let outputs = tokio::join!(
+        tui_do(&dir, vec!["add", "One +Personal"]),
+        tui_do(&dir, vec!["add", "Two +Personal"]),
+        tui_do(&dir, vec!["add", "Three +Personal"]),
+    );
+    for output in [outputs.0, outputs.1, outputs.2] {
+        assert!(!output.status.success(), "{}", text(&output.stdout));
+        assert!(text(&output.stderr).contains("No thank you."));
+    }
+    assert_eq!(tasks_in(&dir).await, 0);
 }

@@ -3495,6 +3495,50 @@ async fn an_edit_queued_mid_pass_goes_with_its_rejected_create() {
     assert_eq!(requests.len(), 1, "something was sent for a provisional id");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn two_processes_pushing_one_store_send_a_create_once() {
+    // BUG-36. Two `Store` handles on one file stand in for two processes: the lock
+    // belongs to the open file, so two handles exclude each other as two processes do.
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{API}/projects/1/tasks")))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(task_json(41, "once"))
+                // Long enough that the second push starts while the first is waiting.
+                .set_delay(std::time::Duration::from_millis(400)),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = std::env::temp_dir().join(format!("tui-do-push-turn-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = Store::open(dir.join("tui-do.db")).await.unwrap();
+    a.upsert_projects(vec![Project {
+        id: ProjectId(1),
+        title: "Work".to_string(),
+        ..Project::default()
+    }])
+    .await
+    .unwrap();
+    a.queue(Mutation::CreateTask {
+        task: Box::new(task(0, "once")),
+    })
+    .await
+    .unwrap();
+    let b = Store::open(dir.join("tui-do.db")).await.unwrap();
+
+    let (first, _rx) = engine(&server, &a);
+    let (second, _rx) = engine(&server, &b);
+    let (one, two) = tokio::join!(first.push(), second.push());
+    let (one, two) = (one.unwrap(), two.unwrap());
+
+    assert_eq!(one.sent + two.sent, 1);
+    assert!(one.is_complete() && two.is_complete());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[tokio::test]
 async fn a_failed_entry_is_due_once_its_backoff_ends() {
     // BUG-38: what the interface's timer asks before it retries unprompted.

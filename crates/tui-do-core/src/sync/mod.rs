@@ -54,8 +54,8 @@ use tui_do_api::{ApiError, Client, TaskQuery};
 
 use crate::error::Result;
 use crate::store::{
-    is_provisional_label, Mutation, OutboxEntry, Store, Subject, CURRENT_USER, LAST_PULL,
-    LAST_RECONCILE, PAGE_CAP,
+    is_provisional_label, refused_create, Mutation, OutboxEntry, Store, Subject, CURRENT_USER,
+    LAST_PULL, LAST_RECONCILE, PAGE_CAP,
 };
 use queue::DrainQueue;
 
@@ -352,6 +352,12 @@ pub struct Sync {
 /// faster than anyone reads a counter.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
+/// How long a push waits for another process to finish its own.
+///
+/// Longer than one request may take, and bounded because a holder can be suspended rather
+/// than gone. What is left stays queued.
+const PUSH_TURN_PATIENCE: Duration = Duration::from_secs(30);
+
 /// Holds [`Sync::pushing`] true for as long as it lives.
 ///
 /// A plain `store(false)` at the end of `push_with` would never run when the task is
@@ -519,6 +525,16 @@ impl Sync {
     /// As [`Self::push`].
     pub async fn push_with(&self, backoff: Backoff) -> Result<PushReport> {
         self.emit(SyncEvent::Started(Phase::Push));
+        // Before `pushing` is raised, so quitting while waiting reads as "not sending",
+        // and before the queue is read, so nothing another process settled is in it.
+        let Some(_turn) = self.store.push_turn(PUSH_TURN_PATIENCE).await? else {
+            let report = PushReport {
+                deferred: usize::try_from(self.store.pending_count().await?).unwrap_or(0),
+                ..PushReport::default()
+            };
+            self.emit(SyncEvent::Pushed(report));
+            return Ok(report);
+        };
         // Cleared by `Drop` as well as on the way out, so an *aborted* push still says it
         // is no longer running. The flag exists to be read at quit time, and quitting is
         // exactly when this future gets dropped.
@@ -694,6 +710,11 @@ impl Sync {
                         })
                         .collect();
                     report.rejected += doomed.len();
+                    if matches!(entry.mutation, Mutation::CreateTask { .. }) {
+                        self.store
+                            .set_state(&refused_create(subject), message.clone())
+                            .await?;
+                    }
                     self.store.discard_all(doomed).await?;
                     queue.mark_stale();
                     tracing::warn!(%subject, error = %message, "the server refused a queued change");

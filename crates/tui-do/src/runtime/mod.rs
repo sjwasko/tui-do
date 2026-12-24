@@ -29,8 +29,8 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tui_do_api::Client;
 use tui_do_core::models::ProjectId;
 use tui_do_core::store::{
-    LabelFilter, LabelSort, Mutation, ProjectFilter, ProjectSort, Subject, KEYS_NOTICE_DISMISSED,
-    LAST_PROJECT, LAST_PULL,
+    refused_create, LabelFilter, LabelSort, Mutation, ProjectFilter, ProjectSort, Subject,
+    KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL,
 };
 use tui_do_core::sync::Reach;
 use tui_do_core::{Config, Store, Sync, SyncEvent};
@@ -1766,6 +1766,16 @@ pub async fn add(
     let mut heard = Vec::new();
     while let Ok(event) = events.try_recv() {
         heard.push(event);
+    }
+    // Another tui-do may have sent this task on its way past, and heard the refusal.
+    for subject in &queued.subjects {
+        if let Ok(Some(message)) = store.state(&refused_create(*subject)).await {
+            heard.push(SyncEvent::Rejected {
+                subject: *subject,
+                kind: "create_task".to_string(),
+                message,
+            });
+        }
     }
     let said = push_report(pushed, &heard, &queued.subjects);
     for line in &said.lines {
@@ -3531,7 +3541,6 @@ mod tests {
     fn an_opener_that_cannot_start_is_an_error() {
         assert!(open_detached("tui-do-no-such-opener", "https://example.com", |_| {}).is_err());
     }
-}
 
     #[tokio::test]
     async fn a_new_install_is_never_told_the_keys_have_changed() {
@@ -3540,3 +3549,4 @@ mod tests {
         store.set_state(LAST_PULL, "2026-12-24").await.unwrap();
         assert!(!keys_notice_owed(&store).await, "the second, once synced");
     }
+}
