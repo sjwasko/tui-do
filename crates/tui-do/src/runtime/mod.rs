@@ -1217,12 +1217,22 @@ fn spawn_sync_timer(
 /// Whether to greet this launch with the notice that the keys moved onto Vikunja's.
 ///
 /// Only a store that has synced before has a user who learned the old keys; a fresh
-/// install has nothing to unlearn. Read errors answer "no": a notice is not worth
-/// guessing about.
+/// install has nothing to unlearn, and is marked so here: by its second launch it has
+/// synced too, and would look like an old one (BUG-37). Read errors answer "no": a notice
+/// is not worth guessing about.
 async fn keys_notice_owed(store: &Store) -> bool {
     let dismissed = store.state(KEYS_NOTICE_DISMISSED).await.ok().flatten();
-    let synced = store.state(LAST_PULL).await.ok().flatten();
-    dismissed.is_none() && synced.is_some()
+    if dismissed.is_some() {
+        return false;
+    }
+    match store.state(LAST_PULL).await {
+        Ok(Some(_)) => true,
+        Ok(None) => {
+            let _ = store.set_state(KEYS_NOTICE_DISMISSED, "new install").await;
+            false
+        }
+        Err(_) => false,
+    }
 }
 
 /// The release that moved the keys. Pinned rather than read from `CARGO_PKG_VERSION`,
@@ -2339,15 +2349,8 @@ mod tests {
     /// The key-change notice is for upgraders only, and `d` turns it off for good.
     #[tokio::test]
     async fn the_keys_notice_is_owed_to_a_synced_store_until_dismissed() {
-        let dir = std::env::temp_dir().join(format!("tui-do-keys-notice-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(dir.join("tui-do.db")).await.unwrap();
-
-        assert!(
-            !keys_notice_owed(&store).await,
-            "a fresh install has nothing to unlearn"
-        );
+        // Synced before this build ever looked: someone who learned the old keys.
+        let store = Store::in_memory().unwrap();
         store
             .set_state(LAST_PULL, "2026-11-01T00:00:00Z")
             .await
@@ -2359,11 +2362,8 @@ mod tests {
         store.set_state(KEYS_NOTICE_DISMISSED, "1").await.unwrap();
         assert!(
             !keys_notice_owed(&store).await,
-            "and told only until they say stop"
+            "and not again once dismissed"
         );
-
-        drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3505,3 +3505,11 @@ mod tests {
         assert!(open_detached("tui-do-no-such-opener", "https://example.com", |_| {}).is_err());
     }
 }
+
+    #[tokio::test]
+    async fn a_new_install_is_never_told_the_keys_have_changed() {
+        let store = Store::in_memory().unwrap();
+        assert!(!keys_notice_owed(&store).await, "the first launch");
+        store.set_state(LAST_PULL, "2026-12-24").await.unwrap();
+        assert!(!keys_notice_owed(&store).await, "the second, once synced");
+    }
