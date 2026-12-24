@@ -70,6 +70,16 @@ fn header(model: &Model, frame: &mut Frame, area: Rect) {
             Span::styled("  ", theme.text()),
         ]
     };
+    let versioned = || {
+        let mut spans = brand();
+        if !model.version.is_empty() {
+            spans.insert(
+                1,
+                Span::styled(format!(" {}", model.version), theme.muted()),
+            );
+        }
+        spans
+    };
     let crumb = || {
         vec![Span::styled(
             breadcrumb(model),
@@ -94,7 +104,10 @@ fn header(model: &Model, frame: &mut Frame, area: Rect) {
         ]
     };
 
-    let mut left: Vec<Span<'static>> = [brand(), crumb(), tabs()].concat();
+    let mut left: Vec<Span<'static>> = [versioned(), crumb(), tabs()].concat();
+    if line_width(&left) > room {
+        left = [versioned(), crumb()].concat();
+    }
     if line_width(&left) > room {
         left = [brand(), crumb()].concat();
     }
@@ -857,7 +870,14 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
     let title = if truncated {
         // On a terminal too short to hold it, the title says so rather than leaving the
         // reader to guess that the list continues.
-        format!("{} — j/k scrolls", modal.title())
+        format!("{name} — j/k scrolls")
+    // The help names the build too, for a terminal whose header has no room to.
+    let name = match modal {
+        Modal::Help(_) if !model.version.is_empty() => {
+            format!("{} · {}", modal.title(), model.version)
+        }
+        _ => modal.title(),
+    };
     } else {
         modal.title()
     };

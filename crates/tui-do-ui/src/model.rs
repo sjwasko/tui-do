@@ -308,6 +308,9 @@ pub struct Model {
     /// same reason `theme` is: whether there is a browser to open is something the
     /// environment knows and `update` must be told.
     pub url_action: UrlAction,
+    /// Which build this is, for the header and the help. Set once by the runtime; empty
+    /// shows nothing.
+    pub version: String,
     /// Terminal size, as columns by rows.
     pub size: (u16, u16),
     /// The last time the runtime told us about. `update` never reads a clock.
@@ -401,6 +404,7 @@ impl Model {
             layout_ix,
             status: Status::default(),
             theme: Theme::default(),
+            version: String::new(),
             url_action: UrlAction::default(),
             size,
             now,

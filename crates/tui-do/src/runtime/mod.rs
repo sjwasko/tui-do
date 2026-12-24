@@ -122,6 +122,7 @@ pub async fn run(config: Config, config_path: std::path::PathBuf) -> anyhow::Res
     let mut model = Model::new(&config, scope, now(), size);
     model.theme = Theme::new(color_depth());
     model.url_action = url_action();
+    model.version = crate::VERSION.to_string();
     if keys_notice_owed(&store).await {
         model
             .modals

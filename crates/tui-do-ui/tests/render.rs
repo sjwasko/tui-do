@@ -1603,3 +1603,23 @@ fn an_empty_comments_box_says_whether_the_server_was_asked() {
     model.data.tasks[0].comment_count = Some(0);
     assert!(draw(&model).contains("No comments yet"));
 }
+
+#[test]
+fn the_version_is_in_the_header_and_on_a_phone_in_the_help() {
+    let mut wide = fixture((120, 40));
+    wide.version = "9.8.7".to_string();
+    let drawn = draw(&wide);
+    assert!(
+        drawn.lines().next().unwrap().starts_with("tui-do 9.8.7  "),
+        "{drawn}"
+    );
+
+    let mut phone = fixture((45, 20));
+    phone.version = "9.8.7-dev (abc1234)".to_string();
+    let header = draw(&phone).lines().next().unwrap().to_string();
+    assert!(header.contains("Work"), "the list keeps its name: {header}");
+    key(&mut phone, KeyCode::Char('?'));
+    let drawn = draw(&phone);
+    assert!(drawn.contains("9.8.7-dev (abc1234)"), "{drawn}");
+    assert!(drawn.contains("j/k scrolls"), "{drawn}");
+}
