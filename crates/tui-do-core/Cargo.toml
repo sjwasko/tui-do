@@ -14,7 +14,7 @@ rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 regex.workspace = true
 aho-corasick.workspace = true
 dirs.workspace = true
@@ -30,9 +30,6 @@ test-hooks = []
 
 [dev-dependencies]
 wiremock.workspace = true
-# Real zone rules, to test that quick-add resolves a date at the offset in force on that
-# date (BUG-20). Tests only: the runtime gets its rules from `chrono::Local`.
-chrono-tz.workspace = true
 tui-do-core = { path = ".", features = ["test-hooks"] }
 # `Connection::trace`, so a test can count the statements one task-list read runs
 # (BUG-28). Tests only: a dev-dependency's features do not reach a normal build.

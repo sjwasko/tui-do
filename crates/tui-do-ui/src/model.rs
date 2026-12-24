@@ -318,9 +318,9 @@ pub struct Model {
     /// UTC-5 user is 18:59 the same evening, so the task turns overdue five hours early
     /// every day. That is the bug in the project tui-do replaces.
     ///
-    /// A zone, not an offset: the runtime stamps `Zone::Local`, so a date typed for the
+    /// A zone, not an offset: the runtime stamps the machine's, so a date typed for the
     /// far side of a daylight-saving change resolves at the offset in force on that date
-    /// (BUG-20). Tests pin `Zone::Fixed` so they do not depend on the machine's zone.
+    /// (BUG-20). Tests pin a fixed one so they do not depend on the machine's zone.
     pub now: ZonedTime,
     /// Inverses of what has been done, newest last. Session-scoped: an inverse built
     /// against yesterday's state would meet a task the server has changed since, and
@@ -372,6 +372,7 @@ impl Model {
             sidebar: SidebarState {
                 selected: match scope {
                     Scope::Project(id) => SidebarTarget::Project(id),
+                    Scope::DueSoon => SidebarTarget::DueSoon,
                     Scope::Favorites => SidebarTarget::Favorites,
                     _ => SidebarTarget::AllTasks,
                 },
@@ -383,6 +384,7 @@ impl Model {
                 ..Snapshot::default()
             },
             query: Query {
+                due_before: None,
                 scope,
                 // Deliberately not seeded from `view.default_filter`: that is a Vikunja
                 // filter expression such as `done = false && priority >= 3`, and the

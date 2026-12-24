@@ -1081,10 +1081,8 @@ mod tests {
 
     #[test]
     fn every_date_word_is_one_the_parser_reads() {
-        use chrono::TimeZone as _;
-        let now = chrono::FixedOffset::west_opt(5 * 3600)
-            .unwrap()
-            .with_ymd_and_hms(2026, 8, 26, 10, 0, 0)
+        let now = "2026-08-26T10:00:00-05:00[-05:00]"
+            .parse::<jiff::ZonedDateTime>()
             .unwrap();
         for word in DATE_WORDS {
             let parsed = tui_do_core::quickadd::parse(&format!("Pay rent due {word}"), &now);

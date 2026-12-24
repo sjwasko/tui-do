@@ -1242,9 +1242,10 @@ fn explicit_retry_after(headers: &HeaderMap) -> Option<Duration> {
     if let Ok(seconds) = raw.parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }
-    let at = chrono::DateTime::parse_from_rfc2822(raw).ok()?;
-    let wait = at.signed_duration_since(chrono::Utc::now());
-    Some(wait.to_std().unwrap_or(Duration::ZERO))
+    let at = jiff::fmt::rfc2822::parse(raw).ok()?.timestamp();
+    let wait = at.duration_since(jiff::Timestamp::now());
+    // Negative when the date has passed, which `Duration` cannot hold.
+    Some(Duration::try_from(wait).unwrap_or(Duration::ZERO))
 }
 
 /// How long the server asked us to wait, from either header it might use.
@@ -1271,7 +1272,7 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     let seconds = if reset < EARLIEST_PLAUSIBLE_TIMESTAMP {
         reset.max(0)
     } else {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         // A window that has already elapsed means "retry now", which is different from
         // "the server gave no advice" -- so clamp rather than letting the conversion fail.
         reset.saturating_sub(now).max(0)
@@ -1584,8 +1585,8 @@ mod tests {
     fn a_retry_after_http_date_is_read_as_the_wait_until_then() {
         // RFC 9110 allows either form, and a proxy in front of Vikunja is the likely
         // sender of a 503 -- which is where the date form shows up.
-        let then = chrono::Utc::now() + chrono::TimeDelta::seconds(120);
-        let date = then.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+        let then = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(120);
+        let date = then.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string();
         let mut headers = HeaderMap::new();
         headers.insert(RETRY_AFTER, HeaderValue::from_str(&date).unwrap());
         let wait = retry_after(&headers).expect("a wait");

@@ -65,6 +65,10 @@ impl Key {
                 mods.remove(KeyModifiers::SHIFT);
             }
         }
+        // `BackTab` already says Shift was held, and a real terminal reports both.
+        if event.code == KeyCode::BackTab {
+            mods.remove(KeyModifiers::SHIFT);
+        }
         // Neither is ever meaningful to a binding, and leaving them set would make an
         // otherwise-matching key miss.
         mods.remove(KeyModifiers::NONE);

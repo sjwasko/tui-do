@@ -37,12 +37,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use tui_do_api::models::{Label, LabelId, Task, TaskId};
 
 use super::labels::{attach_label, is_being_created, upsert_label};
+use super::sql::rfc3339;
 use super::state::{read_state, write_state};
 use super::tasks::{read_task, upsert_server_task, upsert_task};
 use super::{DecodeCount, Store};
@@ -433,7 +433,7 @@ impl Mutation {
     }
 
     /// Make this change in the local store.
-    fn apply(&self, tx: &Transaction<'_>, now: DateTime<Utc>) -> Result<()> {
+    fn apply(&self, tx: &Transaction<'_>, now: jiff::Timestamp) -> Result<()> {
         match self {
             Self::CreateTask { task } => upsert_task(tx, task, now)?,
             Self::UpdateTask { after, .. } => upsert_task(tx, after, now)?,
@@ -456,7 +456,7 @@ impl Mutation {
     }
 
     /// Put the local store back the way it was.
-    fn rollback(&self, tx: &Transaction<'_>, now: DateTime<Utc>) -> Result<()> {
+    fn rollback(&self, tx: &Transaction<'_>, now: jiff::Timestamp) -> Result<()> {
         match self {
             Self::CreateTask { task } => {
                 tx.execute("DELETE FROM tasks WHERE id = ?1", params![task.id.get()])?;
@@ -487,7 +487,7 @@ pub struct OutboxEntry {
     /// Queue position; entries are drained in this order.
     pub id: i64,
     /// When it was queued.
-    pub created: DateTime<Utc>,
+    pub created: jiff::Timestamp,
     /// What to do.
     pub mutation: Mutation,
     /// How many times the sync engine has tried and failed.
@@ -498,18 +498,18 @@ pub struct OutboxEntry {
     ///
     /// Set by [`Store::defer`] from the backoff schedule, or from the server's
     /// `Retry-After` when it sent one.
-    pub next_attempt_at: Option<DateTime<Utc>>,
+    pub next_attempt_at: Option<jiff::Timestamp>,
     /// When a create was last put on the wire, or `None` if it never has been.
     ///
     /// Set by [`Store::mark_sent`] before the request leaves, so it survives a process
     /// that dies before the answer is stored (BUG-33). Only creates carry it.
-    pub sent_at: Option<DateTime<Utc>>,
+    pub sent_at: Option<jiff::Timestamp>,
 }
 
 impl OutboxEntry {
     /// Whether the backoff has elapsed and this may be sent.
     #[must_use]
-    pub fn is_due(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_due(&self, now: jiff::Timestamp) -> bool {
         is_due(self.next_attempt_at, now)
     }
 
@@ -541,13 +541,13 @@ pub struct Queued {
     /// As [`OutboxEntry::attempts`].
     pub attempts: i64,
     /// As [`OutboxEntry::next_attempt_at`].
-    pub next_attempt_at: Option<DateTime<Utc>>,
+    pub next_attempt_at: Option<jiff::Timestamp>,
 }
 
 impl Queued {
     /// Whether the backoff has elapsed. As [`OutboxEntry::is_due`].
     #[must_use]
-    pub fn is_due(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_due(&self, now: jiff::Timestamp) -> bool {
         is_due(self.next_attempt_at, now)
     }
 }
@@ -581,9 +581,10 @@ impl StoredEntry {
     fn decode(self, decodes: &DecodeCount) -> Result<OutboxEntry> {
         Ok(OutboxEntry {
             id: self.id,
-            created: DateTime::parse_from_rfc3339(&self.created)
-                .map(|dt| dt.with_timezone(&Utc))
-                .unwrap_or_else(|_| Utc::now()),
+            created: self
+                .created
+                .parse::<jiff::Timestamp>()
+                .unwrap_or_else(|_| jiff::Timestamp::now()),
             mutation: decode(decodes, &self.payload)?,
             attempts: self.attempts,
             last_error: self.last_error,
@@ -594,17 +595,13 @@ impl StoredEntry {
 }
 
 /// A stored timestamp, or `None` for one that is absent or unreadable.
-fn parse_instant(text: Option<&str>) -> Option<DateTime<Utc>> {
-    text.and_then(|text| {
-        DateTime::parse_from_rfc3339(text)
-            .ok()
-            .map(|dt| dt.with_timezone(&Utc))
-    })
+fn parse_instant(text: Option<&str>) -> Option<jiff::Timestamp> {
+    text.and_then(|text| text.parse::<jiff::Timestamp>().ok())
 }
 
 /// Whether a backoff ending at `next_attempt_at` has elapsed by `now`. `None` is "as
 /// soon as possible". One rule for [`OutboxEntry`] and [`Queued`], which both carry it.
-fn is_due(next_attempt_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+fn is_due(next_attempt_at: Option<jiff::Timestamp>, now: jiff::Timestamp) -> bool {
     next_attempt_at.is_none_or(|at| at <= now)
 }
 
@@ -698,7 +695,7 @@ impl Store {
     /// not even a provisional id -- the local change, its queue entries and the id
     /// counters stand or fall together in one transaction.
     pub async fn queue(&self, mutation: Mutation) -> Result<OutboxEntry> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             let mut mutation = mutation;
             if let Mutation::CreateTask { task } = &mut mutation {
@@ -734,7 +731,7 @@ impl Store {
                     "INSERT INTO outbox (created, kind, payload, subject_id, subject_kind)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![
-                        now.to_rfc3339(),
+                        rfc3339(now),
                         part.kind(),
                         serde_json::to_string(&part)?,
                         part.subject().id(),
@@ -925,7 +922,7 @@ impl Store {
     ///
     /// # Errors
     /// [`crate::CoreError::Store`] on any SQL failure.
-    pub async fn retry_is_due(&self, now: DateTime<Utc>) -> Result<bool> {
+    pub async fn retry_is_due(&self, now: jiff::Timestamp) -> Result<bool> {
         self.read(move |connection| {
             let mut statement = connection
                 .prepare("SELECT next_attempt_at FROM outbox WHERE next_attempt_at IS NOT NULL")?;
@@ -1020,7 +1017,7 @@ impl Store {
     /// # Errors
     /// [`crate::CoreError::Store`] on any SQL failure.
     pub async fn mark_sent(&self, entry: i64) -> Result<()> {
-        let now = Utc::now().to_rfc3339();
+        let now = rfc3339(jiff::Timestamp::now());
         self.write(move |tx| {
             tx.execute(
                 "UPDATE outbox SET sent_at = ?1 WHERE id = ?2",
@@ -1081,7 +1078,7 @@ impl Store {
         provisional: TaskId,
         assigned: Task,
     ) -> Result<()> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             let local = read_task(tx, provisional)?;
             let queued_for = |kind: Option<&str>| -> Result<bool> {
@@ -1175,7 +1172,7 @@ impl Store {
         provisional: LabelId,
         assigned: Label,
     ) -> Result<()> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             upsert_label(tx, &assigned, now)?;
             // `OR IGNORE` because the label may already be attached under its real id --
@@ -1252,13 +1249,12 @@ impl Store {
             let wait = retry_after
                 .unwrap_or_else(|| backoff(attempts + 1))
                 .min(BACKOFF_CEILING);
-            let next =
-                Utc::now() + chrono::TimeDelta::from_std(wait).unwrap_or(chrono::TimeDelta::zero());
+            let next = jiff::Timestamp::now() + wait;
             tx.execute(
                 "UPDATE outbox
                     SET attempts = attempts + 1, last_error = ?1, next_attempt_at = ?2
                   WHERE id = ?3",
-                params![error, next.to_rfc3339(), entry],
+                params![error, rfc3339(next), entry],
             )?;
             Ok(())
         })
@@ -1287,7 +1283,7 @@ impl Store {
     /// [`crate::CoreError::Store`] on any SQL failure. Nothing is undone unless
     /// everything is.
     pub async fn discard_all(&self, entries: Vec<OutboxEntry>) -> Result<()> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             let mut entries = entries;
             entries.sort_by_key(|entry| std::cmp::Reverse(entry.id));
@@ -1747,9 +1743,9 @@ mod tests {
         let next = pending[0]
             .next_attempt_at
             .expect("a deferred entry is scheduled");
-        let wait = next - Utc::now();
+        let wait = next.duration_since(jiff::Timestamp::now());
         assert!(
-            wait <= chrono::TimeDelta::from_std(BACKOFF_CEILING).unwrap(),
+            wait <= jiff::SignedDuration::try_from(BACKOFF_CEILING).unwrap(),
             "a 30-day Retry-After was honoured verbatim: {wait}"
         );
     }
@@ -2331,7 +2327,7 @@ mod tests {
         store.discard(&create).await.unwrap();
         let detach = OutboxEntry {
             id: 9_999,
-            created: Utc::now(),
+            created: jiff::Timestamp::now(),
             mutation: Mutation::DetachLabel {
                 task: TaskId(1),
                 label: Box::new(carrying.labels[0].clone()),

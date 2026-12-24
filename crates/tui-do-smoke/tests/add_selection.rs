@@ -12,17 +12,16 @@
 // A test reports failure by panicking.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use chrono::{TimeZone, Utc};
 use crossterm::event::KeyCode;
 use tui_do_core::models::{Project, ProjectId, Task, TaskId};
 use tui_do_smoke::Harness;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn now() -> chrono::DateTime<chrono::FixedOffset> {
-    Utc.with_ymd_and_hms(2026, 8, 31, 12, 0, 0)
+fn now() -> jiff::ZonedDateTime {
+    "2026-08-31T12:00:00+00:00[UTC]"
+        .parse::<jiff::ZonedDateTime>()
         .unwrap()
-        .fixed_offset()
 }
 
 /// The id the server hands out, deliberately nothing like the provisional one.
@@ -179,7 +178,7 @@ async fn the_new_task_is_still_selected_when_it_does_not_sort_first() {
         }])
         .await
         .unwrap();
-    let due = Utc.with_ymd_and_hms(2026, 8, 1, 9, 0, 0).unwrap();
+    let due = "2026-08-01T09:00:00Z".parse::<jiff::Timestamp>().unwrap();
     harness
         .store
         .upsert_tasks(vec![

@@ -35,7 +35,6 @@
 
 use std::collections::BTreeSet;
 
-use chrono::Timelike;
 use tui_do_api::models::Login;
 use tui_do_api::{Client, Credentials, TaskQuery};
 
@@ -353,11 +352,11 @@ async fn dateless_tasks_do_not_read_as_two_thousand_years_overdue() {
     };
 
     let tasks = client.all_tasks(&TaskQuery::new()).await.expect("fetch");
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     let ancient: Vec<_> = tasks
         .iter()
         .filter_map(|t| t.due_date.get().map(|d| (t.id, d)))
-        .filter(|(_, due)| due.timestamp() < 0)
+        .filter(|(_, due)| due.as_second() < 0)
         .collect();
     assert!(
         ancient.is_empty(),
@@ -485,10 +484,9 @@ async fn a_task_update_replaces_reminders_from_the_body() {
         .await
         .expect("PUT /projects should create a project");
 
-    let due = chrono::Utc::now() + chrono::Duration::days(3);
-    let remind_at = (due - chrono::Duration::hours(2))
-        .with_nanosecond(0)
-        .expect("truncating to whole seconds is always valid");
+    let due = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * 3);
+    let remind_at = jiff::Timestamp::from_second(due.as_second() - 2 * 3600)
+        .expect("two hours earlier is a valid instant");
     let created = client
         .create_task(
             project.id,
@@ -783,7 +781,7 @@ async fn a_task_round_trips_through_create_read_update_delete() {
     assert!(project.id.get() > 0);
     println!("created project {}", project.id);
 
-    let due = chrono::Utc::now() + chrono::Duration::days(3);
+    let due = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * 3);
     let created = client
         .create_task(
             project.id,

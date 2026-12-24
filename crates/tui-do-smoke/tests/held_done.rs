@@ -12,17 +12,16 @@
 // A test reports failure by panicking.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use chrono::{TimeZone, Utc};
 use crossterm::event::KeyCode;
 use tui_do_core::models::{Project, ProjectId, Task, TaskId};
 use tui_do_smoke::Harness;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn now() -> chrono::DateTime<chrono::FixedOffset> {
-    Utc.with_ymd_and_hms(2026, 9, 13, 23, 15, 0)
+fn now() -> jiff::ZonedDateTime {
+    "2026-09-13T23:15:00+00:00[UTC]"
+        .parse::<jiff::ZonedDateTime>()
         .unwrap()
-        .fixed_offset()
 }
 
 const TITLES: [&str; 2] = ["first", "second"];

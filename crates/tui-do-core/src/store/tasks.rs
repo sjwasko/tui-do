@@ -7,12 +7,13 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use tui_do_api::models::{ProjectId, ReminderRelation, Task, TaskId, TaskReminder, User};
 
 use super::labels::{attach_label, attach_server_label, labels_for_tasks};
-use super::sql::{escape_like, group_by_task, instant, joined_user, keep_ids, stamp, upsert_user};
+use super::sql::{
+    escape_like, group_by_task, instant, joined_user, keep_ids, rfc3339, stamp, upsert_user,
+};
 use super::Store;
 use crate::error::Result;
 
@@ -43,6 +44,10 @@ pub struct TaskFilter {
     /// their real `project_id`, so this is a column predicate rather than a project.
     pub favorite: Option<bool>,
 
+    /// Only tasks due before this instant, overdue ones included. A task with no due date
+    /// never is.
+    pub due_before: Option<jiff::Timestamp>,
+
     /// Case-insensitive substring of the title.
     pub search: Option<String>,
 
@@ -62,7 +67,7 @@ pub struct ServerApply {
     /// The pull saw these and chose not to store them, so the watermark must not move
     /// past them or no incremental pull will ever ask for them again. See
     /// [`crate::sync::Sync::pull_with`].
-    pub oldest_skipped: Option<DateTime<Utc>>,
+    pub oldest_skipped: Option<jiff::Timestamp>,
 }
 
 /// How many tasks sit in one place, split by whether they are finished.
@@ -82,13 +87,34 @@ impl TaskCount {
     }
 }
 
-/// Counts for every project holding a task, and for favourites.
+/// How many days ahead of today "due soon" reaches.
+pub const DUE_SOON_DAYS: i8 = 7;
+
+/// The end of "due soon": midnight after the day [`DUE_SOON_DAYS`] from today, by the
+/// user's calendar.
+///
+/// Whole days, because a due date with no time is 23:59 on its day: seven times 24 hours
+/// from this afternoon would leave out most of what is due that day. The list and its count
+/// both ask here, so they cannot disagree.
+#[must_use]
+pub fn due_soon_before(now: &crate::ZonedTime) -> jiff::Timestamp {
+    now.date()
+        .saturating_add(jiff::Span::new().days(DUE_SOON_DAYS + 1))
+        .to_zoned_datetime(now.time_zone().clone())
+        .map_or(jiff::Timestamp::MAX, |midnight| midnight.timestamp())
+}
+
+/// Counts for every project holding a task, and for the lists that cut across projects.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectCounts {
     /// Keyed by project. A project with no tasks is absent, not zero.
     pub by_project: HashMap<ProjectId, TaskCount>,
     /// Favourited tasks, which cut across projects.
     pub favorites: TaskCount,
+    /// Open tasks that are overdue or due soon; see [`due_soon_before`].
+    pub due_soon: i64,
+    /// Open tasks whose due date has passed, all of them in `due_soon` too.
+    pub overdue: i64,
 }
 
 impl ProjectCounts {
@@ -179,7 +205,7 @@ impl Store {
     /// [`crate::CoreError::Store`] on any SQL failure. The whole batch is one
     /// transaction, so a partial page never lands.
     pub async fn upsert_tasks(&self, tasks: Vec<Task>) -> Result<usize> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             for task in &tasks {
                 upsert_task(tx, task, now)?;
@@ -273,7 +299,8 @@ impl Store {
         .await
     }
 
-    /// Open and done counts for every project that holds a task, plus favourites.
+    /// Open and done counts for every project that holds a task, plus favourites and what
+    /// is due soon by the clock `now`.
     ///
     /// One grouped query rather than a count per project: the sidebar redraws whenever
     /// the store changes, and thirty round trips through `spawn_blocking` to render a
@@ -282,8 +309,9 @@ impl Store {
     ///
     /// # Errors
     /// [`crate::CoreError::Store`] on any SQL failure.
-    pub async fn project_task_counts(&self) -> Result<ProjectCounts> {
-        self.read(|connection| {
+    pub async fn project_task_counts(&self, now: &crate::ZonedTime) -> Result<ProjectCounts> {
+        let (soon, now) = (rfc3339(due_soon_before(now)), rfc3339(now.timestamp()));
+        self.read(move |connection| {
             let mut statement = connection.prepare(
                 "SELECT project_id,
                         coalesce(sum(done = 0), 0),
@@ -318,9 +346,18 @@ impl Store {
                 },
             )?;
 
+            let (due_soon, overdue) = connection.query_row(
+                "SELECT count(*), coalesce(sum(due_date < ?2), 0)
+                   FROM tasks WHERE done = 0 AND due_date < ?1",
+                [soon, now],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+
             Ok(ProjectCounts {
                 by_project,
                 favorites,
+                due_soon,
+                overdue,
             })
         })
         .await
@@ -336,7 +373,7 @@ impl Store {
     /// # Errors
     /// [`crate::CoreError::Store`] on any SQL failure.
     pub async fn upsert_tasks_from_server(&self, tasks: Vec<Task>) -> Result<ServerApply> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             let mut applied = ServerApply::default();
             let mut is_pending = tx.prepare(
@@ -443,7 +480,7 @@ pub(super) fn read_task(connection: &Connection, id: TaskId) -> Result<Option<Ta
 }
 
 /// Write one task and its links.
-pub(super) fn upsert_task(tx: &Transaction<'_>, task: &Task, now: DateTime<Utc>) -> Result<()> {
+pub(super) fn upsert_task(tx: &Transaction<'_>, task: &Task, now: jiff::Timestamp) -> Result<()> {
     write_task(tx, task, now, Source::Local)
 }
 
@@ -454,7 +491,7 @@ pub(super) fn upsert_task(tx: &Transaction<'_>, task: &Task, now: DateTime<Utc>)
 pub(super) fn upsert_server_task(
     tx: &Transaction<'_>,
     task: &Task,
-    now: DateTime<Utc>,
+    now: jiff::Timestamp,
 ) -> Result<()> {
     write_task(tx, task, now, Source::Server)
 }
@@ -468,7 +505,12 @@ enum Source {
     Server,
 }
 
-fn write_task(tx: &Transaction<'_>, task: &Task, now: DateTime<Utc>, source: Source) -> Result<()> {
+fn write_task(
+    tx: &Transaction<'_>,
+    task: &Task,
+    now: jiff::Timestamp,
+    source: Source,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO tasks (
             id, project_id, title, description, done, done_at, priority, percent_done,
@@ -517,7 +559,7 @@ fn write_task(tx: &Transaction<'_>, task: &Task, now: DateTime<Utc>, source: Sou
             task.created_by.as_ref().map_or(0, |u| u.id.get()),
             stamp(task.created.get()),
             stamp(task.updated.get()),
-            now.to_rfc3339(),
+            rfc3339(now),
             task.cover_image_attachment_id.get(),
         ],
     )?;
@@ -602,6 +644,12 @@ fn read_tasks(connection: &Connection, filter: &TaskFilter, sort: TaskSort) -> R
     if let Some(favorite) = filter.favorite {
         clauses.push(format!("tasks.is_favorite = ?{}", values.len() + 1));
         values.push(i64::from(favorite).into());
+    }
+    if let Some(before) = filter.due_before {
+        // Compared as text, which orders these because every one is written by `rfc3339`.
+        // `NULL` is less than nothing, so a task with no due date is left out.
+        clauses.push(format!("tasks.due_date < ?{}", values.len() + 1));
+        values.push(rfc3339(before).into());
     }
     if let Some(search) = &filter.search {
         clauses.push(format!(
@@ -853,12 +901,8 @@ mod tests {
         }
     }
 
-    fn at(text: &str) -> Option<DateTime<Utc>> {
-        Some(
-            DateTime::parse_from_rfc3339(text)
-                .unwrap()
-                .with_timezone(&Utc),
-        )
+    fn at(text: &str) -> Option<jiff::Timestamp> {
+        Some(text.parse::<jiff::Timestamp>().unwrap())
     }
 
     #[tokio::test]
@@ -1227,6 +1271,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn due_soon_is_overdue_and_the_next_seven_days_by_the_users_calendar() {
+        // Friday 2027-03-12, 15:00 in New York. The clocks go forward on the 14th, so the
+        // window ends at midnight -04:00 although today is at -05:00.
+        let zone = jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        let now = jiff::civil::date(2027, 3, 12)
+            .at(15, 0, 0, 0)
+            .to_zoned_datetime(zone)
+            .unwrap();
+        assert_eq!(
+            due_soon_before(&now).to_string(),
+            "2027-03-20T04:00:00Z",
+            "midnight after the 19th, at the offset in force that night"
+        );
+
+        let due = |id, title: &str, when: &str| Task {
+            due_date: at(when).into(),
+            ..task(id, title)
+        };
+        let mut finished = due(6, "finished", "2027-03-01T12:00:00Z");
+        finished.done = true;
+        let store = Store::in_memory().unwrap();
+        store
+            .upsert_tasks(vec![
+                due(1, "last second in", "2027-03-20T03:59:59Z"),
+                due(2, "first second out", "2027-03-20T04:00:00Z"),
+                due(3, "overdue", "2027-03-01T12:00:00Z"),
+                due(4, "an hour ago", "2027-03-12T19:00:00Z"),
+                task(5, "no date"),
+                finished,
+            ])
+            .await
+            .unwrap();
+
+        let listed = store
+            .tasks(
+                TaskFilter {
+                    due_before: Some(due_soon_before(&now)),
+                    done: Some(false),
+                    ..TaskFilter::default()
+                },
+                TaskSort::default(),
+            )
+            .await
+            .unwrap();
+        let titles: Vec<&str> = listed.iter().map(|task| task.title.as_str()).collect();
+        assert_eq!(titles, ["overdue", "an hour ago", "last second in"]);
+
+        let counts = store.project_task_counts(&now).await.unwrap();
+        assert_eq!((counts.due_soon, counts.overdue), (3, 2));
+    }
+
+    #[tokio::test]
     async fn counts_come_back_per_project_split_by_done() {
         let store = Store::in_memory().unwrap();
         let mut finished = task(1, "finished");
@@ -1240,7 +1336,10 @@ mod tests {
             .await
             .unwrap();
 
-        let counts = store.project_task_counts().await.unwrap();
+        let counts = store
+            .project_task_counts(&"2026-08-24T12:00:00+00:00[UTC]".parse().unwrap())
+            .await
+            .unwrap();
         assert_eq!(counts.for_project(ProjectId(1)).open, 1);
         assert_eq!(counts.for_project(ProjectId(1)).done, 1);
         assert_eq!(counts.for_project(ProjectId(2)).total(), 1);

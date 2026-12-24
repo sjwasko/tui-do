@@ -134,6 +134,7 @@ fn header(model: &Model, frame: &mut Frame, area: Rect) {
 fn breadcrumb(model: &Model) -> String {
     match model.query.scope {
         Scope::All => "All tasks".to_string(),
+        Scope::DueSoon => "Due soon".to_string(),
         Scope::Favorites => "Favorites".to_string(),
         Scope::Project(id) => model
             .project(id)
@@ -162,8 +163,8 @@ fn sync_indicator(model: &Model) -> Vec<Span<'static>> {
             theme.error(),
         )],
         SyncStatus::Idle => {
-            let text = match model.status.last_sync {
-                Some(at) => format!("⟳ synced {} ", ago(model.now - at)),
+            let text = match &model.status.last_sync {
+                Some(at) => format!("⟳ synced {} ", ago(model.now.duration_since(at))),
                 None => "⟳ not synced yet ".to_string(),
             };
             vec![Span::styled(text, theme.muted())]
@@ -172,8 +173,8 @@ fn sync_indicator(model: &Model) -> Vec<Span<'static>> {
 }
 
 /// A duration, the way a status line says it.
-fn ago(elapsed: chrono::Duration) -> String {
-    let seconds = elapsed.num_seconds().max(0);
+fn ago(elapsed: jiff::SignedDuration) -> String {
+    let seconds = elapsed.as_secs().max(0);
     match seconds {
         0..=45 => "just now".to_string(),
         46..=5400 => format!("{}m ago", (seconds + 30) / 60),
@@ -209,6 +210,7 @@ fn sidebar_line(row: &SidebarRow, model: &Model, focused: bool, width: u16) -> L
             target,
             title,
             open,
+            alert,
             depth,
             has_children,
             collapsed,
@@ -245,7 +247,14 @@ fn sidebar_line(row: &SidebarRow, model: &Model, focused: bool, width: u16) -> L
             let line = Line::from(vec![
                 Span::styled(format!("{indent}{marker}{label}"), base),
                 Span::styled(" ".repeat(pad), base),
-                Span::styled(count, if selected { base } else { theme.muted() }),
+                Span::styled(
+                    count,
+                    match (selected, *alert) {
+                        (true, _) => base,
+                        (false, true) => theme.error(),
+                        (false, false) => theme.muted(),
+                    },
+                ),
             ]);
             if selected {
                 line.style(base)
@@ -317,7 +326,7 @@ fn list(model: &Model, frame: &mut Frame, area: Rect) {
         RowContext {
             projects: &model.data.projects,
             theme,
-            now: model.now,
+            now: &model.now,
         },
     );
 
@@ -460,7 +469,7 @@ fn preview_lines(model: &Model, task: &Task, inner: Rect, budget: usize) -> Vec<
     lines.push(field(" ID", &task.display_identifier(), theme));
     lines.push(field(
         " Due",
-        &rows::relative_date(task.due_date.get(), model.now),
+        &rows::relative_date(task.due_date.get(), &model.now),
         theme,
     ));
     if task.has_priority() {
@@ -1026,8 +1035,8 @@ fn due_prompt(model: &Model, state: &DueState, frame: &mut Frame) {
             }
             Some(due) => vec![
                 Span::styled(
-                    rows::relative_date(Some(due), model.now),
-                    theme.due(Some(due), false, model.now),
+                    rows::relative_date(Some(due), &model.now),
+                    theme.due(Some(due), false, &model.now),
                 ),
                 Span::styled("  Enter:set  C-u:clear  Esc:cancel", theme.muted()),
             ],
@@ -1488,7 +1497,10 @@ fn add_prompt(model: &Model, state: &QuickAddInput, frame: &mut Frame) {
         summary.push(format!("P{priority}"));
     }
     if let Some(due) = parsed.due_date {
-        summary.push(format!("due {}", rows::relative_date(Some(due), model.now)));
+        summary.push(format!(
+            "due {}",
+            rows::relative_date(Some(due), &model.now)
+        ));
     }
     if parsed.repeat.is_some() {
         summary.push("repeats".to_string());

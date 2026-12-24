@@ -8,7 +8,6 @@
 //! knows whether it is talking to a truecolor terminal, and `tui-do-ui` stays a pure
 //! function of what it is told.
 
-use chrono::{DateTime, Utc};
 use ratatui::style::{Color, Modifier, Style};
 use tui_do_core::ZonedTime;
 
@@ -207,7 +206,7 @@ impl Theme {
 
     /// How a due date reads, relative to `now`.
     #[must_use]
-    pub fn due(self, due: Option<DateTime<Utc>>, done: bool, now: ZonedTime) -> Style {
+    pub fn due(self, due: Option<jiff::Timestamp>, done: bool, now: &ZonedTime) -> Style {
         let Some(due) = due else {
             return self.muted();
         };
@@ -217,11 +216,11 @@ impl Theme {
         // Every question here is about the instant, not the calendar -- "is it past" and
         // "is it within 48 hours" mean the same thing in any zone -- so the offset is
         // dropped rather than honoured, unlike in `relative_date`.
-        let now = now.with_timezone(&Utc);
+        let now = now.timestamp();
         if due < now {
             return self.error();
         }
-        if (due - now).num_hours() < 48 {
+        if due.duration_since(now) < jiff::SignedDuration::from_hours(48) {
             return self.warning();
         }
         self.text()
@@ -375,17 +374,17 @@ mod tests {
     #[test]
     fn a_due_date_reads_by_how_soon_it_is_and_a_done_task_stops_shouting() {
         let theme = Theme::new(ColorDepth::TrueColor);
-        let yesterday = now() - chrono::Duration::days(1);
-        let tomorrow = now() + chrono::Duration::days(1);
-        let next_month = now() + chrono::Duration::days(30);
+        let yesterday = now() - jiff::SignedDuration::from_hours(24);
+        let tomorrow = now() + jiff::SignedDuration::from_hours(24);
+        let next_month = now() + jiff::SignedDuration::from_hours(24 * 30);
 
-        assert_eq!(theme.due(Some(yesterday), false, here()), theme.error());
-        assert_eq!(theme.due(Some(tomorrow), false, here()), theme.warning());
-        assert_eq!(theme.due(Some(next_month), false, here()), theme.text());
-        assert_eq!(theme.due(None, false, here()), theme.muted());
+        assert_eq!(theme.due(Some(yesterday), false, &here()), theme.error());
+        assert_eq!(theme.due(Some(tomorrow), false, &here()), theme.warning());
+        assert_eq!(theme.due(Some(next_month), false, &here()), theme.text());
+        assert_eq!(theme.due(None, false, &here()), theme.muted());
 
         // An overdue task that is finished is not overdue.
-        assert_eq!(theme.due(Some(yesterday), true, here()), theme.muted());
+        assert_eq!(theme.due(Some(yesterday), true, &here()), theme.muted());
     }
 
     #[test]

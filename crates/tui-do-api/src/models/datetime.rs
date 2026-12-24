@@ -12,7 +12,6 @@
 //! Everything in this module funnels through [`parse`], which maps the zero value —
 //! and empty strings, which some endpoints return instead — to `None`.
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The wire form Vikunja uses for an unset date: Go's zero `time.Time`.
@@ -30,21 +29,29 @@ const ZERO: &str = "0001-01-01T00:00:00Z";
 /// the next update send the zero time and clear it on the server. On 2026-11-10 the dev
 /// server spelled unset as the literal UTC `0001-01-01T00:00:00Z` while rendering real
 /// dates at `-04:00`, so the shifted forms are tolerated rather than expected.
-fn is_zero_time(instant: DateTime<Utc>) -> bool {
-    use chrono::Datelike;
-    instant.year() < 1 || (instant.year() == 1 && instant.ordinal() == 1)
+fn is_zero_time(instant: jiff::Timestamp) -> bool {
+    /// 0001-01-02T00:00:00Z.
+    const SECOND_DAY: jiff::Timestamp = jiff::Timestamp::constant(-62_135_510_400, 0);
+    instant < SECOND_DAY
 }
 
 /// Parse a Vikunja timestamp, mapping its several spellings of "unset" to `None`.
 #[must_use]
-pub fn parse(raw: &str) -> Option<DateTime<Utc>> {
+pub fn parse(raw: &str) -> Option<jiff::Timestamp> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == ZERO {
         return None;
     }
-    let parsed = DateTime::parse_from_rfc3339(trimmed)
-        .ok()?
-        .with_timezone(&Utc);
+    let parsed = trimmed
+        .parse::<jiff::Timestamp>()
+        .ok()
+        // `jiff` stops at 9999-12-30T22:00Z. A date in the hours after that is held at the
+        // limit: read as unset, the next update would clear it on the server.
+        .or_else(|| {
+            trimmed
+                .starts_with("9999-12-3")
+                .then_some(jiff::Timestamp::MAX)
+        })?;
     (!is_zero_time(parsed)).then_some(parsed)
 }
 
@@ -53,28 +60,27 @@ pub fn parse(raw: &str) -> Option<DateTime<Utc>> {
 /// Sending `null` where Vikunja expects a `time.Time` is rejected; sending the zero
 /// value is how a date is cleared.
 #[must_use]
-pub fn render(value: Option<DateTime<Utc>>) -> String {
+pub fn render(value: Option<jiff::Timestamp>) -> String {
     match value {
-        Some(dt) => dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        Some(at) => at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
         None => ZERO.to_string(),
     }
 }
 
-/// serde adapter for `Option<DateTime<Utc>>` fields on Vikunja models.
+/// serde adapter for `Option<jiff::Timestamp>` fields on Vikunja models.
 ///
 /// Use as `#[serde(with = "crate::models::datetime::optional")]`.
 pub mod optional {
     use super::{parse, render};
-    use chrono::{DateTime, Utc};
     use serde::{Deserialize, Deserializer, Serializer};
 
-    /// Deserialize a Vikunja timestamp into `Option<DateTime<Utc>>`.
+    /// Deserialize a Vikunja timestamp into `Option<jiff::Timestamp>`.
     ///
     /// # Errors
     /// Never fails on a malformed date: an unparseable value becomes `None` rather than
     /// failing the whole response. One bad timestamp should not cost the user their task
     /// list.
-    pub fn deserialize<'de, D>(de: D) -> Result<Option<DateTime<Utc>>, D::Error>
+    pub fn deserialize<'de, D>(de: D) -> Result<Option<jiff::Timestamp>, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -82,11 +88,11 @@ pub mod optional {
         Ok(raw.as_deref().and_then(parse))
     }
 
-    /// Serialize `Option<DateTime<Utc>>` in Vikunja's expected form.
+    /// Serialize `Option<jiff::Timestamp>` in Vikunja's expected form.
     ///
     /// # Errors
     /// Propagates any failure from the underlying serializer.
-    pub fn serialize<S>(value: &Option<DateTime<Utc>>, ser: S) -> Result<S::Ok, S::Error>
+    pub fn serialize<S>(value: &Option<jiff::Timestamp>, ser: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -99,18 +105,18 @@ pub mod optional {
 /// Deserializes with the same rules as [`optional`]; exists so struct fields can read
 /// as `Timestamp` rather than repeating the `serde(with = ...)` attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Timestamp(pub Option<DateTime<Utc>>);
+pub struct Timestamp(pub Option<jiff::Timestamp>);
 
 impl Timestamp {
     /// The wrapped instant, if the field was actually set.
     #[must_use]
-    pub fn get(self) -> Option<DateTime<Utc>> {
+    pub fn get(self) -> Option<jiff::Timestamp> {
         self.0
     }
 }
 
-impl From<Option<DateTime<Utc>>> for Timestamp {
-    fn from(value: Option<DateTime<Utc>>) -> Self {
+impl From<Option<jiff::Timestamp>> for Timestamp {
+    fn from(value: Option<jiff::Timestamp>) -> Self {
         Self(value)
     }
 }
@@ -176,6 +182,13 @@ mod tests {
     }
 
     #[test]
+    fn a_date_past_the_last_one_jiff_holds_is_not_read_as_unset() {
+        for raw in ["9999-12-31T23:59:59Z", "9999-12-31T23:59:00-05:00"] {
+            assert_eq!(parse(raw), Some(jiff::Timestamp::MAX), "{raw}");
+        }
+    }
+
+    #[test]
     fn the_zero_instant_in_go_local_mean_time_is_still_unset() {
         // Go renders the zero instant in America/New_York with the zone's LMT offset,
         // -4:56:02, which RFC 3339 truncates to -04:56: two seconds short of the zero.
@@ -185,19 +198,13 @@ mod tests {
     #[test]
     fn real_dates_survive() {
         let parsed = parse("2026-08-24T13:45:00Z").expect("a real date should parse");
-        assert_eq!(
-            parsed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            "2026-08-24T13:45:00Z"
-        );
+        assert_eq!(parsed.to_string(), "2026-08-24T13:45:00Z");
     }
 
     #[test]
     fn offsets_normalise_to_utc() {
         let parsed = parse("2026-08-24T09:45:00-04:00").expect("offset date should parse");
-        assert_eq!(
-            parsed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            "2026-08-24T13:45:00Z"
-        );
+        assert_eq!(parsed.to_string(), "2026-08-24T13:45:00Z");
     }
 
     #[test]

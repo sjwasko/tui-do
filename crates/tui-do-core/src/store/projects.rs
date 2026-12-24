@@ -15,11 +15,10 @@
 //! views with it would erase what the views call fetched. Upserting a project with no
 //! views therefore leaves the stored ones alone.
 
-use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use tui_do_api::models::{Project, ProjectId, ProjectView, ViewId, ViewKind};
 
-use super::sql::{escape_like, instant, joined_user, keep_ids, stamp, upsert_user};
+use super::sql::{escape_like, instant, joined_user, keep_ids, rfc3339, stamp, upsert_user};
 use super::Store;
 use crate::error::Result;
 
@@ -103,7 +102,7 @@ impl Store {
     /// [`crate::CoreError::Store`] on any SQL failure. The whole batch is one
     /// transaction, so a partial page never lands.
     pub async fn upsert_projects(&self, projects: Vec<Project>) -> Result<usize> {
-        let now = Utc::now();
+        let now = jiff::Timestamp::now();
         self.write(move |tx| {
             for project in &projects {
                 upsert_project(tx, project, now)?;
@@ -316,7 +315,7 @@ impl Store {
 }
 
 /// Write one project, its owner, and its views if it carries any.
-fn upsert_project(tx: &Transaction<'_>, project: &Project, now: DateTime<Utc>) -> Result<()> {
+fn upsert_project(tx: &Transaction<'_>, project: &Project, now: jiff::Timestamp) -> Result<()> {
     if let Some(owner) = &project.owner {
         upsert_user(tx, owner)?;
     }
@@ -349,7 +348,7 @@ fn upsert_project(tx: &Transaction<'_>, project: &Project, now: DateTime<Utc>) -
             project.owner.as_ref().map_or(0, |u| u.id.get()),
             stamp(project.created.get()),
             stamp(project.updated.get()),
-            now.to_rfc3339(),
+            rfc3339(now),
         ],
     )?;
 

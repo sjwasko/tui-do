@@ -39,6 +39,8 @@ pub enum Scope {
     All,
     /// One project.
     Project(ProjectId),
+    /// Overdue, or due in the next seven days, whatever the project.
+    DueSoon,
     /// Favourites, which cut across projects.
     Favorites,
     /// Everything carrying one label.
@@ -50,6 +52,9 @@ pub enum Scope {
 pub struct Query {
     /// Where the tasks come from.
     pub scope: Scope,
+    /// Where [`Scope::DueSoon`] ends, and `None` for every other scope. Set from the clock
+    /// each time the list is loaded, because a query does not know what day it is.
+    pub due_before: Option<jiff::Timestamp>,
     /// A case-insensitive substring of the title, when the user has searched.
     pub search: Option<String>,
     /// Whether completed tasks appear alongside open ones.
@@ -75,6 +80,7 @@ impl Query {
                 Scope::Favorites => Some(true),
                 _ => None,
             },
+            due_before: self.due_before,
             // `Some(false)` rather than `None`: an unfiltered listing includes done
             // tasks, which is exactly the surprise that makes a list look wrong.
             done: if self.include_done { None } else { Some(false) },
@@ -99,6 +105,9 @@ impl Query {
             && filter
                 .favorite
                 .is_none_or(|wanted| task.is_favorite == wanted)
+            && filter
+                .due_before
+                .is_none_or(|end| task.due_date.get().is_some_and(|due| due < end))
             && filter.done.is_none_or(|wanted| task.done == wanted)
             && filter.search.as_deref().is_none_or(|search| {
                 task.title

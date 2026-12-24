@@ -58,15 +58,15 @@ pub(crate) const INPUT_POLL: Duration = Duration::from_millis(100);
 /// The only clock in the program that the interface sees, and the zone is the point of
 /// it. `due today` is resolved against this, and so is the decision to call a date
 /// "Today" — both are claims about the calendar the user is living in, and both answer
-/// wrongly if the instant arrives labelled UTC. Stamped as `Utc::now()`, `due today`
+/// wrongly if the instant arrives labelled UTC. Stamped as `jiff::Timestamp::now()`, `due today`
 /// lands at 23:59 UTC, which west of Greenwich is that same evening: the task turns
 /// overdue hours early, every day. That is the bug in the project tui-do replaces.
 ///
-/// `Zone::Local` rather than today's fixed offset, because a date typed for the far side
+/// The machine's zone rather than today's fixed offset, because a date typed for the far side
 /// of a daylight-saving change must be resolved at the offset in force on that date
-/// (BUG-20). Tests pin `Zone::Fixed` instead, so they do not depend on the machine.
+/// (BUG-20). Tests pin a fixed one instead, so they do not depend on the machine.
 fn now() -> tui_do_core::ZonedTime {
-    chrono::Utc::now().with_timezone(&tui_do_core::Zone::Local)
+    tui_do_core::ZonedTime::now()
 }
 
 /// How long the flush on exit waits between dots.
@@ -509,7 +509,7 @@ fn perform(effect: Effect, store: &Store, sync: Option<&Arc<Sync>>, tx: &LoopTx)
             coalesce::coalesced(&tx.reads.counts, tx, (), move |()| {
                 let (store, tx) = (store.clone(), answer.clone());
                 async move {
-                    let msg = match store.project_task_counts().await {
+                    let msg = match store.project_task_counts(&now()).await {
                         Ok(counts) => Msg::CountsLoaded(counts),
                         Err(error) => Msg::StoreFailed(error.to_string()),
                     };
@@ -1045,14 +1045,11 @@ fn project_label(
 /// only when it is not the field's default (`DateField::default_time`, the same one the
 /// parser fills in), so a plain date stays short. The words are `DateField::describe`'s,
 /// which `Parsed::summary` uses too, so the two cannot name a date differently.
-fn dates_suffix<Tz: chrono::TimeZone>(
-    due: Option<chrono::DateTime<chrono::Utc>>,
-    start: Option<chrono::DateTime<chrono::Utc>>,
-    zone: &Tz,
-) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
+fn dates_suffix(
+    due: Option<jiff::Timestamp>,
+    start: Option<jiff::Timestamp>,
+    zone: &jiff::tz::TimeZone,
+) -> String {
     use tui_do_core::quickadd::DateField;
     let mut suffix = String::new();
     if let Some(at) = due {
@@ -1156,7 +1153,7 @@ fn spawn_ticks(tx: LoopTx, stop: Arc<AtomicBool>) {
 /// the author's store it is ~79 pages, mostly done tasks. Every five minutes that was 288 of
 /// them a day; hourly is 24, and the cost is that a deletion made elsewhere can take up to
 /// an hour to disappear here unless `R` is pressed. Decided 2026-11-10 (`md/TODO.md`, lead 1).
-const FULL_PULL_EVERY: chrono::TimeDelta = chrono::TimeDelta::hours(1);
+const FULL_PULL_EVERY: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 
 /// Which pass a timer tick runs.
 ///
@@ -1166,13 +1163,9 @@ const FULL_PULL_EVERY: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 /// wrong, only slow. A stamp in the future means the clock has gone back since it was
 /// written, and counts as stale: read as fresh, it would hold off every full pull until
 /// the clock caught up.
-fn timer_pass(
-    first: bool,
-    last_reconcile: Option<chrono::DateTime<chrono::Utc>>,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Pass {
+fn timer_pass(first: bool, last_reconcile: Option<jiff::Timestamp>, now: jiff::Timestamp) -> Pass {
     match last_reconcile {
-        Some(at) if !first && at <= now && now - at < FULL_PULL_EVERY => Pass::Delta,
+        Some(at) if !first && at <= now && now.duration_since(at) < FULL_PULL_EVERY => Pass::Delta,
         _ => Pass::Full,
     }
 }
@@ -1211,7 +1204,7 @@ fn spawn_sync_timer(
                 // BUG-38: a failed entry's backoff used to end with nobody looking, so it
                 // waited for the next full interval.
                 if store
-                    .retry_is_due(chrono::Utc::now())
+                    .retry_is_due(jiff::Timestamp::now())
                     .await
                     .unwrap_or(false)
                 {
@@ -1225,7 +1218,7 @@ fn spawn_sync_timer(
                 continue;
             }
             let last_reconcile = store.last_reconcile().await.ok().flatten();
-            let pass = timer_pass(first, last_reconcile, chrono::Utc::now());
+            let pass = timer_pass(first, last_reconcile, jiff::Timestamp::now());
             first = false;
             spawn_sync(Arc::clone(&sync), tx.clone(), pass, Trigger::Scheduled);
         }
@@ -1712,7 +1705,7 @@ pub async fn add(
         ambiguous_project: queued.ambiguous_project,
         // In the zone the parser resolved them in, so a date across a daylight-saving
         // change is echoed on the day it was typed for (BUG-20).
-        dates: dates_suffix(parsed.due_date, parsed.start_date, &clock.timezone()),
+        dates: dates_suffix(parsed.due_date, parsed.start_date, clock.time_zone()),
         backdated: queued.backdated.as_deref(),
         created_labels: &queued.created_labels,
         unknown_labels: &queued.unknown_labels,
@@ -1942,13 +1935,13 @@ async fn rehearse(
     let DescriptionSource::Given(description) = &mode.description else {
         anyhow::bail!("--dry-run cannot be combined with --edit: what you wrote would be lost");
     };
-    let backdated = tui_do_ui::past_due_note(built.task.due_date.get(), *clock);
+    let backdated = tui_do_ui::past_due_note(built.task.due_date.get(), clock);
     let outcome = Outcome {
         title: &built.task.title,
         project: project_label(&projects, built.task.project_id),
         project_id: built.task.project_id,
         ambiguous_project: built.ambiguous_project,
-        dates: dates_suffix(parsed.due_date, parsed.start_date, &clock.timezone()),
+        dates: dates_suffix(parsed.due_date, parsed.start_date, clock.time_zone()),
         backdated: backdated.as_deref(),
         created_labels: &created_labels,
         unknown_labels: &unknown_labels,
@@ -1958,7 +1951,7 @@ async fn rehearse(
     for line in outcome.lines(Tense::Would) {
         println!("{line}");
     }
-    println!("Parsed: {}", printable(&parsed.summary(&clock.timezone())));
+    println!("Parsed: {}", printable(&parsed.summary(clock.time_zone())));
     let kept = tui_do_core::quickadd::Kept {
         labels: &unknown_labels,
         users: &built.unknown_users,
@@ -2268,7 +2261,7 @@ fn checked_canonical(
     clock: &tui_do_core::ZonedTime,
     kept: tui_do_core::quickadd::Kept<'_>,
 ) -> Option<String> {
-    let best = parsed.canonical(&clock.timezone());
+    let best = parsed.canonical(clock.time_zone());
     if tui_do_core::quickadd::parse_kept(&best, clock, kept).same_fields(parsed) {
         Some(printable(&best))
     } else {
@@ -2352,7 +2345,7 @@ async fn queue_add(
     let unknown_users = std::mem::take(&mut built.unknown_users);
     // Read before the task is moved into the mutation. Same rule as the interface: a date
     // already gone by is allowed, never confirmed quietly.
-    let backdated = tui_do_ui::past_due_note(built.task.due_date.get(), now());
+    let backdated = tui_do_ui::past_due_note(built.task.due_date.get(), &now());
 
     let entry = store
         .queue(tui_do_core::store::Mutation::CreateTask {
@@ -2804,14 +2797,11 @@ mod tests {
 
     #[test]
     fn the_add_line_says_which_dates_were_set() {
-        use chrono::{FixedOffset, TimeZone as _, Utc};
         // Five hours behind UTC, so a date shown in UTC would be visibly a day out.
-        let zone = FixedOffset::west_opt(5 * 3600).expect("a valid offset");
+        let zone = jiff::tz::offset(-5).to_time_zone();
         let local = |y, m, d, h, min| {
-            zone.with_ymd_and_hms(y, m, d, h, min, 0)
-                .single()
+            zone.to_timestamp(jiff::civil::datetime(y, m, d, h, min, 0, 0))
                 .expect("an unambiguous instant")
-                .with_timezone(&Utc)
         };
         assert_eq!(dates_suffix(None, None, &zone), "");
         assert_eq!(
@@ -2835,19 +2825,16 @@ mod tests {
     /// Parse `text` against `clock` and echo it in the clock's zone, the way `add` does.
     fn echo(text: &str, clock: &tui_do_core::ZonedTime) -> String {
         let parsed = tui_do_core::quickadd::parse(text, clock);
-        dates_suffix(parsed.due_date, parsed.start_date, &clock.timezone())
+        dates_suffix(parsed.due_date, parsed.start_date, clock.time_zone())
     }
 
     #[test]
     fn the_best_form_is_offered_for_a_line_with_a_label_left_off() {
         // Found by the 2026-11-10 review: the kept `*bills` in the title read back as a
         // label, the round trip failed, and the hint vanished for every such add.
-        use chrono::TimeZone as _;
-        let clock = tui_do_core::zone::pinned(
-            chrono::FixedOffset::west_opt(5 * 3600)
-                .and_then(|zone| zone.with_ymd_and_hms(2026, 8, 26, 10, 0, 0).single())
-                .expect("a fixed now"),
-        );
+        let clock = "2026-08-26T10:00:00-05:00[-05:00]"
+            .parse::<jiff::ZonedDateTime>()
+            .expect("a fixed now");
         let labels = vec!["bills".to_string()];
         let kept = tui_do_core::quickadd::Kept {
             labels: &labels,
@@ -2863,12 +2850,9 @@ mod tests {
     #[test]
     fn the_add_line_reports_what_the_parser_took() {
         // Through the parser: `due 27.8` is a date, and `1.6 GB` is not.
-        use chrono::TimeZone as _;
-        let clock = tui_do_core::zone::pinned(
-            chrono::FixedOffset::west_opt(5 * 3600)
-                .and_then(|zone| zone.with_ymd_and_hms(2026, 8, 26, 10, 0, 0).single())
-                .expect("a fixed now"),
-        );
+        let clock = "2026-08-26T10:00:00-05:00[-05:00]"
+            .parse::<jiff::ZonedDateTime>()
+            .expect("a fixed now");
         assert_eq!(echo("call mom due 27.8", &clock), ", due Thu 27 Aug 2026");
         assert_eq!(echo("llvm 1.6 GB", &clock), "");
     }
@@ -2879,24 +2863,22 @@ mod tests {
         // resolves 23:59 and 00:00 at July's offset, and the echo must read them back by
         // the same rules. In January's fixed offset both are an hour earlier: the due
         // date gains a time nobody typed, and the start date moves to the day before.
-        use chrono::TimeZone as _;
-        use chrono_tz::America::New_York;
-        let january = New_York
-            .with_ymd_and_hms(2027, 1, 15, 10, 0, 0)
-            .single()
+        let new_york = jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").expect("valid rules");
+        let january = jiff::civil::datetime(2027, 1, 15, 10, 0, 0, 0)
+            .to_zoned_datetime(new_york.clone())
             .expect("an unambiguous instant");
         let text = "fireworks start 2027-07-04 due 2027-07-04";
         let parsed = tui_do_core::quickadd::parse(text, &january);
         assert_eq!(
-            dates_suffix(parsed.due_date, parsed.start_date, &New_York),
+            dates_suffix(parsed.due_date, parsed.start_date, &new_york),
             ", due Sun 4 Jul 2027, starts Sun 4 Jul 2027"
         );
 
         // The same instants echoed in a frozen January offset -- what a clock pinned to
         // today's offset would print, and what `add` must not.
-        let frozen = tui_do_core::zone::pinned(january.fixed_offset());
+        let frozen = january.with_time_zone(jiff::tz::offset(-5).to_time_zone());
         assert_eq!(
-            dates_suffix(parsed.due_date, parsed.start_date, &frozen.timezone()),
+            dates_suffix(parsed.due_date, parsed.start_date, frozen.time_zone()),
             ", due Sun 4 Jul 2027 at 22:59, starts Sat 3 Jul 2027 at 23:00"
         );
     }
@@ -2967,9 +2949,9 @@ mod tests {
 
     #[test]
     fn the_timer_pulls_in_full_at_startup_and_hourly_and_otherwise_only_changes() {
-        let now = chrono::Utc::now();
-        let recent = Some(now - chrono::TimeDelta::minutes(5));
-        let stale = Some(now - chrono::TimeDelta::minutes(61));
+        let now = jiff::Timestamp::now();
+        let recent = Some(now - jiff::SignedDuration::from_mins(5));
+        let stale = Some(now - jiff::SignedDuration::from_mins(61));
 
         assert_eq!(timer_pass(true, recent, now), Pass::Full, "startup");
         assert_eq!(timer_pass(false, recent, now), Pass::Delta);
@@ -2979,7 +2961,7 @@ mod tests {
             "an hour has passed"
         );
         assert_eq!(timer_pass(false, None, now), Pass::Full, "never reconciled");
-        let ahead = Some(now + chrono::TimeDelta::hours(5));
+        let ahead = Some(now + jiff::SignedDuration::from_hours(5));
         assert_eq!(
             timer_pass(false, ahead, now),
             Pass::Full,

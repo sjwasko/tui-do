@@ -751,7 +751,9 @@ paste, so a paste arrives as keystrokes and a pasted newline acts as Enter. Two 
    word), each per grapheme as BUG-26 requires. Plus bracketed paste in the interface, so
    a paste lands as one insert and a pasted newline does not submit.
 
-**15. Replace `chrono`, which is unmaintained.** *(raised and agreed 2026-12-24)*
+**15. ~~Replace `chrono`, which is unmaintained.~~** *(done 2026-12-24 on `v1.3-jiff`, for v1.3.0)*
+`jiff` took its place. The three published crates change public types, so api and ui go to
+3.0.0 and core to 3.0.0 when v1.3.0 is released. As it was raised:
 RUSTSEC-2026-0543 (`chrono`) and RUSTSEC-2026-0555 (`chrono-tz`, tests only) say nobody
 maintains them. Neither is a vulnerability and there is no version to upgrade to, but
 `cargo-deny` fails in CI until they are gone or accepted in `deny.toml`. It does not block a
@@ -760,7 +762,7 @@ dates and the local-day rules of BUG-20. So this wants a short design note first
 library, whether the public types of the published crates change (a major version), and how
 the daylight-saving tests carry over.
 
-**16. A Due soon view.** *(raised and agreed 2026-12-24, for v1.3.0)*
+**16. ~~A Due soon view.~~** *(built 2026-12-24 on `v1.3-jiff`, for v1.3.0; Steve is testing it)*
 A built-in sidebar entry beside All tasks and Favorites: open tasks from every project that
 are overdue or due within seven days, soonest first, with a count. A `Scope` variant and a
 due-before field on `TaskFilter`, read from the local store, so it works offline and changes

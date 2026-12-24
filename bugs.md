@@ -2439,6 +2439,12 @@ runs the result on an emulated processor without AVX before it is published. The
 v1.2.2 and passes v1.0.2. **Proven by v1.2.3:** its
 published download runs on the machine where v1.2.2 stopped with "Illegal instruction".
 
+### ~~BUG-40~~ — FIXED 2026-12-24 — Shift-Tab does nothing in a real terminal
+
+It is bound to "focus the previous pane", but a terminal sends `BackTab` with Shift set and
+the key table has it without, so it never matched. The unit tests built the event without
+Shift. Found while driving the Due soon view through tmux; v1.2.3 has it too.
+
 ## Minor
 
 - ~~**Found driving the key remap on dev, 2026-11-09:** `t`, `U`, `C-r`, `U` in quick

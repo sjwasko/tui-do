@@ -165,7 +165,7 @@ pub struct PullReport {
     ///
     /// The watermark is held back to this, so the next incremental pull asks for them
     /// again once the queued change has settled.
-    pub oldest_skipped: Option<chrono::DateTime<chrono::Utc>>,
+    pub oldest_skipped: Option<jiff::Timestamp>,
     /// Rows removed because the server no longer has them.
     pub removed: usize,
     /// Which kind of pull this was, so the interface can say so.
@@ -565,7 +565,7 @@ impl Sync {
         // Guards against an entry that survives its own successful send, which would
         // otherwise spin this loop against the server forever.
         let mut attempted: std::collections::HashSet<i64> = std::collections::HashSet::new();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         // Measured from the start of the pass, so a push that finishes inside one
         // interval -- the one-entry push after an edit -- reports nothing extra.
         let mut reported = Instant::now();
@@ -927,7 +927,7 @@ impl Sync {
         let Some(made) = candidate.created.get() else {
             return false;
         };
-        let since = entry.created - chrono::TimeDelta::seconds(CLOCK_SKEW_MARGIN_SECONDS);
+        let since = entry.created - jiff::SignedDuration::from_secs(CLOCK_SKEW_MARGIN_SECONDS);
         made >= since && matches!(self.store.is_pending(candidate.id).await, Ok(false))
     }
 
@@ -1068,7 +1068,7 @@ impl Sync {
         // being fetched may or may not have landed in one of them, and a watermark taken
         // at the end would put it in the past of a pull that never saw it -- so the next
         // incremental pull would skip it and it would be wrong until a full one ran.
-        let started = chrono::Utc::now();
+        let started = jiff::Timestamp::now();
         let mut report = PullReport::default();
 
         match self.pull_inner(reach, &mut report).await {
@@ -1086,14 +1086,14 @@ impl Sync {
                     .oldest_skipped
                     .map_or(started, |oldest| oldest.min(started));
                 self.store
-                    .set_state(LAST_PULL, watermark.to_rfc3339())
+                    .set_state(LAST_PULL, watermark.to_string())
                     .await?;
                 // `LAST_RECONCILE` is not clamped: a skipped task was still *named* by
                 // the listing, so the retain step saw it and the claim "nothing else is
                 // gone" holds as of `started`.
                 if report.reach == Reach::Full {
                     self.store
-                        .set_state(LAST_RECONCILE, started.to_rfc3339())
+                        .set_state(LAST_RECONCILE, started.to_string())
                         .await?;
                 }
                 Ok(report)
@@ -1187,8 +1187,8 @@ impl Sync {
         let query = match since {
             None => TaskQuery::new(),
             Some(watermark) => {
-                let from = watermark - chrono::TimeDelta::seconds(CLOCK_SKEW_MARGIN_SECONDS);
-                let from = from.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                let from = watermark - jiff::SignedDuration::from_secs(CLOCK_SKEW_MARGIN_SECONDS);
+                let from = from.strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
                 tracing::debug!(%from, "pulling only what changed");
                 TaskQuery::new().filter(format!("updated > '{from}'"))
             }

@@ -10,7 +10,6 @@ pub mod error;
 pub mod quickadd;
 pub mod store;
 pub mod sync;
-pub mod zone;
 
 /// The wire models, re-exported.
 ///
@@ -22,6 +21,11 @@ pub use tui_do_api::models;
 
 pub use config::Config;
 pub use error::{CoreError, Result};
+/// An instant in the user's zone: what `Model.now` and every clock reading is.
+///
+/// It carries the zone's rules and not just today's offset, because a date typed for the
+/// far side of a daylight-saving change must be resolved at the offset in force on that
+/// date. Freezing today's was BUG-20.
+pub use jiff::ZonedDateTime as ZonedTime;
 pub use store::Store;
 pub use sync::{Reach, Sync, SyncEvent, SyncReport};
-pub use zone::{Zone, ZonedTime};

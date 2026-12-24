@@ -1,12 +1,12 @@
 tui-do  Work › List  Table (soon)  Kanban (soon)                                                        ⟳ synced 2m ago
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   All tasks          4 │ Title                   Project    Labels   Due        │ Fix the token refresh that drops the
-  Favorites          2 │ !!!!! Fix the token re… Work        urgent  2 days ago │ cookie
-Projects               │ !!! Ship the release    Work                Tomorrow   │ ──────────────────────────────────────
-▾ Hom┌Keys───────────────────────────────────────────────────────────────────────────────────────────────────────┐
-    E│Navigation                                             Tasks                                               │
-  Wor│  j / ↓       Move down                                  n           Add a task                            │
-     │  k / ↑       Move up                                    e           Edit the selected task                │
+  Due soon           2 │ !!!!! Fix the token re… Work        urgent  2 days ago │ cookie
+  Favorites          2 │ !!! Ship the release    Work                Tomorrow   │ ──────────────────────────────────────
+Proje┌Keys───────────────────────────────────────────────────────────────────────────────────────────────────────┐
+▾ Hom│Navigation                                             Tasks                                               │
+    E│  j / ↓       Move down                                  n           Add a task                            │
+  Wor│  k / ↑       Move up                                    e           Edit the selected task                │
      │  C-d / PgDn  Page down                                  t           Mark done, or not done                │
      │  C-u / PgUp  Page up                                    p           Set priority                          │
      │  g g / Home  Jump to the top                            d           Set the due date                      │e set
