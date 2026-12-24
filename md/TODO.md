@@ -19,9 +19,9 @@ Last touched 2026-12-24.
 >
 > **Order agreed 2026-12-24:** v1.2.3 fixes BUG-36 to BUG-39. Then **comments** and the
 > **Due soon view** (item 16) for v1.3.0.
-> Proposed beside it, and not yet agreed one by one: the due date kept in narrow windows
-> (at 45 columns the list shows title, project and labels), start date in the edit form, a
-> message when a task was deleted elsewhere, and item 14's Ctrl-E. Subtasks are proposed for
+> Also built for it, 2026-12-24: the due date kept in narrow windows, start date in the edit
+> form, a message when a task was deleted elsewhere, item 14's Ctrl-E, and the version on
+> screen. Subtasks are proposed for
 > v1.4.0. Standalone mode needs a design note first.
 
 > **Decided 2026-11-09: tui-do will not build an MCP server.** Vikunja has released an
@@ -743,7 +743,7 @@ terminal application; the terminal's own mouse selection copies only the part of
 scrolled field that is on screen, and cannot cut. The interface does not enable bracketed
 paste, so a paste arrives as keystrokes and a pasted newline acts as Enter. Two pieces:
 
-1. **Ctrl-E in the edit form opens the task in `$VISUAL`/`$EDITOR`**, title on the first
+1. *(built 2026-12-24)* **Ctrl-E in the edit form opens the task in `$VISUAL`/`$EDITOR`**, title on the first
    line and description below, the way `tui-do add --edit` does (`runtime::editor`). This
    is the fix for the case that found it, and for long descriptions generally. It is a
    runtime effect, not `tui-do-ui` work: the terminal has to be handed over and taken back.

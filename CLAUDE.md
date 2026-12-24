@@ -27,15 +27,10 @@ source for `Store`, `.await`, `spawn_blocking` and the three crate names.
 *Why:* the project tui-do replaces awaited network calls while holding a lock on its
 application state, freezing the terminal for the duration of every slow request.
 
-**One filesystem call does reach the render thread, and it is accepted.** `Model.now` is
-in `Zone::Local` (BUG-20, below), so every offset lookup in `relative_date`, `Theme::due`
-and `past_due_note` goes through `chrono::Local`'s thread-local cache. That cache re-reads
-`TZ` and `stat`s `/etc/localtime` when it is more than a second old, and re-parses the zone
-only if one of them changed — so at most about one `stat` a second, from inside chrono, and
-nothing awaited. The rule exists to stop a network round trip holding the terminal, and a
-cached `stat` of a local file is not that. If profiling ever shows it in a frame, the fix
-is for the runtime to resolve the offsets the frame needs and hand them in with
-`Msg::Tick`, not to go back to a fixed offset.
+**One filesystem call may reach the render thread, and it is accepted.** `Model.now` is in
+the machine's zone (BUG-20, below), and `jiff` may re-read the zone from disk when its cached
+copy has expired. The rule exists to stop a network round trip holding the terminal, and a
+cached local file is not that.
 
 **2. No `show_x_modal: bool` fields.**
 Screen and modal state is `enum Screen` plus a `Vec<Modal>` stack. Adding a modal means
@@ -386,28 +381,23 @@ the task. The helper stays as belt and braces — one measurement of one shape, 
 silent failure — but it is no longer the load-bearing step its comment claimed.
 
 **Dates the user sees are resolved in the user's zone, not UTC.** `Model.now` is a
-`ZonedTime` — `DateTime<tui_do_core::Zone>` — stamped by `runtime::now()` in
-`Zone::Local`, and it is the only clock the interface sees. It was `Utc::now()`, which
+`ZonedTime` — `jiff`'s zoned date-time — stamped by `runtime::now()` in
+the machine's zone, and it is the only clock the interface sees. It was `Utc::now()`, which
 meant `due today` resolved to 23:59 UTC — 18:59 the same evening for a UTC-5 user, so
 every task turned overdue hours early — and `relative_date` compared UTC calendar days,
 so a task due this evening read as "Tomorrow" and then flipped to "Today" at midnight
 UTC. This is the bug cria has, and `quickadd/dates.rs`'s own doc comment claims to have
 fixed it; the parser always was correct, and only the wiring was wrong. Anything asking
-"what day is it" converts into `now.timezone()` first. Anything asking "has this instant
+"what day is it" converts into `now.time_zone()` first. Anything asking "has this instant
 passed" does not need to.
 
 **A zone, not an offset (BUG-20).** It was `Local::now().fixed_offset()` until
 2026-11-08, which froze *today's* offset: `due 2027-07-04` typed in January resolved at
 -05:00 and was 00:59 on the 5th once July's -04:00 was in force, because 23:59 and 00:00
-sit one hour from a day boundary. `Zone` is `Local` or `Fixed(FixedOffset)` and
-implements `TimeZone` by delegating, so `to_utc`'s ambiguous and skipped-hour arms are
-reachable again. Two things about it are load-bearing. Its offset type carries the
-variant, because `DateTime<Tz>` stores only the offset and rebuilds the zone with
-`from_offset` — a bare `FixedOffset` there would turn `now.timezone()` back into a fixed
-offset, which is the bug. And no zone database is involved: `chrono::Local` on unix
-parses `TZ` and `/etc/localtime` itself and caches the result per thread, which works in
-the static musl binary; `chrono-tz` is a dev-dependency only, for the tests. Tests pin
-`Zone::Fixed` through `zone::pinned`, so they do not depend on the machine's zone.
+sit one hour from a day boundary. `jiff` carries the
+zone itself, so each date is resolved at the offset in force on that date. Tests pin a fixed
+offset such as `[+00:00]`, never `[UTC]`: a named zone needs zone files, which a test machine
+may not have.
 
 **Opening a link is the runtime's job, and whether to open at all is the environment's.**
 `o` reaches `markdown`-adjacent `urls::extract`, which is pure string work over the task's
@@ -695,6 +685,11 @@ for `x86_64` and `aarch64`, refuses to publish one that is not statically linked
 attaches both tarballs plus `SHA256SUMS` to a GitHub Release. A tag containing a hyphen
 (`v1.0.0-rc.1`) publishes as a pre-release; one without publishes as a full release, which
 is the whole of the difference between an rc and GA.
+
+**Between releases the workspace version ends in `-dev`**, and a build installed anywhere is
+compiled with `TUI_DO_VERSION='1.3.0-dev (abc1234)'`, which the header, `?` and `--version`
+show. Take the `-dev` off to release: the workflow refuses a binary whose version is not the
+tag's.
 
 The version lives in **seven** places — `[workspace.package] version` and the three internal
 path dependencies in `Cargo.toml`, which carry a literal version because `cargo-deny`'s

@@ -65,6 +65,9 @@ Regenerate it with [`docs/demo/tui-do-agent.tape`](docs/demo/tui-do-agent.tape).
   queued. See [For agents](#for-agents).
 - **Task descriptions rendered**: Markdown, plain text, or the HTML Vikunja's web editor
   stores, in your own colours, in process, with no external tools.
+- **Due soon**, above your projects in the sidebar: every open task that is overdue or due
+  within seven days, soonest first.
+- **Comments**, read and written in the terminal, offline too.
 - **Labels, priorities, due dates, projects**, with fuzzy pickers for each. Labels can be
   created, renamed and recoloured from inside tui-do.
 - **Undo and redo**, riding on the same optimistic-write mechanism rather than a parallel
@@ -348,7 +351,7 @@ launch after upgrading lists what moved; `d` on that screen stops it appearing a
 | | |
 |---|---|
 | `n` | Add a task, in quick-add syntax |
-| `e` | Edit the selected task |
+| `e` | Edit the selected task. In the form, `C-s` saves and `C-e` opens the title and description in `$VISUAL` or `$EDITOR` |
 | `t` | Mark done, or not done |
 | `p` / `d` | Set priority / due date |
 | `l` | Add or remove labels |
@@ -371,6 +374,9 @@ launch after upgrading lists what moved; `d` on that screen stops it appearing a
 | `R` | Sync everything, so deletions made elsewhere are noticed |
 | `:` / `?` | Run a command by name / show the keys |
 | `q`, `C-c` | Quit |
+
+**The version is at the top left**, or on a narrow terminal in the title of the `?` screen. A
+build made between releases can name its commit there: set `TUI_DO_VERSION` when compiling.
 
 **`o` copies rather than opens when there is nothing to open onto.** Over SSH the opener
 would launch a browser on the machine at the far end of the connection instead of the one you
