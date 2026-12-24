@@ -8,6 +8,7 @@
 //! knows whether it is talking to a truecolor terminal, and `tui-do-ui` stays a pure
 //! function of what it is told.
 
+use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 use tui_do_core::ZonedTime;
 
@@ -70,35 +71,161 @@ fn index_for((r, g, b): (u8, u8, u8)) -> u8 {
     (16 + 36 * axis(r) + 6 * axis(g) + axis(b)).min(231) as u8
 }
 
+/// Whose background the screen is drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// The terminal's own, transparency included.
+    #[default]
+    Terminal,
+    /// tui-do's light page.
+    Light,
+    /// tui-do's dark page.
+    Dark,
+}
+
+impl Mode {
+    /// The mode the next press of the key gives.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Terminal => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Terminal,
+        }
+    }
+
+    /// How the mode is remembered between launches.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// Read a remembered mode. Anything unknown is the terminal's own.
+    #[must_use]
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::Terminal,
+        }
+    }
+}
+
+/// One value for every colour tui-do draws in.
+struct Palette {
+    /// The page and the ordinary text on it. Used only where the mode paints them.
+    page: Shade,
+    ink: Shade,
+    /// Vikunja's blue, which is the one colour the product is recognisable by.
+    accent: Shade,
+    muted: Shade,
+    border: Shade,
+    /// The selected row in the pane being driven. Bright enough to find at a glance in a
+    /// tiled window, while the row's own text stays readable on top of it.
+    selection_focus: Shade,
+    /// The selected row in a pane that is not being driven. Present, not competing.
+    selection_idle: Shade,
+    overdue: Shade,
+    soon: Shade,
+    ok: Shade,
+}
+
+const DARK: Palette = Palette {
+    page: Shade::new((22, 25, 33), Color::Black),
+    ink: Shade::new((222, 226, 234), Color::White),
+    accent: Shade::new((25, 115, 255), Color::Blue),
+    muted: Shade::new((122, 128, 140), Color::DarkGray),
+    border: Shade::new((68, 74, 88), Color::DarkGray),
+    selection_focus: Shade::new((46, 82, 148), Color::Blue),
+    selection_idle: Shade::new((38, 46, 64), Color::DarkGray),
+    overdue: Shade::new((224, 84, 84), Color::Red),
+    soon: Shade::new((230, 170, 60), Color::Yellow),
+    ok: Shade::new((90, 190, 120), Color::Green),
+};
+
+/// The same slots, dark enough to read on a pale page.
+const LIGHT: Palette = Palette {
+    page: Shade::new((250, 250, 252), Color::White),
+    ink: Shade::new((28, 32, 40), Color::Black),
+    accent: Shade::new((11, 91, 211), Color::Blue),
+    muted: Shade::new((95, 101, 113), Color::DarkGray),
+    border: Shade::new((186, 192, 204), Color::Gray),
+    selection_focus: Shade::new((190, 214, 255), Color::Cyan),
+    selection_idle: Shade::new((226, 231, 240), Color::Gray),
+    overdue: Shade::new((190, 38, 38), Color::Red),
+    // Yellow on white is unreadable, and sixteen colours have no brown.
+    soon: Shade::new((150, 95, 0), Color::Magenta),
+    ok: Shade::new((25, 125, 60), Color::Green),
+};
+
 /// Vikunja's palette, resolved for one terminal.
 ///
-/// The background is deliberately absent: a terminal application that paints its own
-/// background loses the user's transparency, their colour scheme and their eyes' idea of
-/// what a terminal looks like. tui-do paints foregrounds and selections only.
+/// By default no background is painted: doing so loses the user's transparency, their
+/// colour scheme and their eyes' idea of what a terminal looks like. Light and dark mode
+/// paint one because the user asked for it, in [`Theme::paint`] and nowhere else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Theme {
     depth: ColorDepth,
+    mode: Mode,
 }
 
-/// Vikunja's blue, which is the one colour the product is recognisable by.
-const ACCENT: Shade = Shade::new((25, 115, 255), Color::Blue);
-const MUTED: Shade = Shade::new((122, 128, 140), Color::DarkGray);
-const BORDER: Shade = Shade::new((68, 74, 88), Color::DarkGray);
-/// The selected row in the pane being driven. Bright enough to find at a glance in a
-/// tiled window, dark enough that the row's own text stays readable on top of it.
-const SELECTION_FOCUS: Shade = Shade::new((46, 82, 148), Color::Blue);
-
-/// The selected row in a pane that is not being driven. Present, not competing.
-const SELECTION_IDLE: Shade = Shade::new((38, 46, 64), Color::DarkGray);
-const OVERDUE: Shade = Shade::new((224, 84, 84), Color::Red);
-const SOON: Shade = Shade::new((230, 170, 60), Color::Yellow);
-const OK: Shade = Shade::new((90, 190, 120), Color::Green);
-
 impl Theme {
-    /// The theme for a terminal of this depth.
+    /// The theme for a terminal of this depth, on the terminal's own background.
     #[must_use]
     pub const fn new(depth: ColorDepth) -> Self {
-        Self { depth }
+        Self {
+            depth,
+            mode: Mode::Terminal,
+        }
+    }
+
+    /// The same theme in another mode.
+    #[must_use]
+    pub const fn with_mode(self, mode: Mode) -> Self {
+        Self { mode, ..self }
+    }
+
+    /// The mode in force.
+    #[must_use]
+    pub const fn mode(self) -> Mode {
+        self.mode
+    }
+
+    /// Whether the terminal shows colour at all, without which there are no modes.
+    #[must_use]
+    pub fn has_colour(self) -> bool {
+        self.depth != ColorDepth::None
+    }
+
+    const fn palette(self) -> &'static Palette {
+        match self.mode {
+            Mode::Light => &LIGHT,
+            Mode::Terminal | Mode::Dark => &DARK,
+        }
+    }
+
+    /// Give every cell that was left to the terminal the mode's own colours.
+    ///
+    /// Run once over the finished frame rather than asked of each widget, so a new pane
+    /// or modal cannot forget it.
+    pub fn paint(self, buffer: &mut Buffer) {
+        if self.mode == Mode::Terminal || !self.has_colour() {
+            return;
+        }
+        let page = self.palette().page.at(self.depth);
+        let ink = self.palette().ink.at(self.depth);
+        for cell in &mut buffer.content {
+            if cell.bg == Color::Reset {
+                cell.bg = page;
+            }
+            if cell.fg == Color::Reset {
+                cell.fg = ink;
+            }
+        }
     }
 
     /// Ordinary text: whatever the terminal's foreground is.
@@ -110,19 +237,19 @@ impl Theme {
     /// Secondary text — counts, hints, empty values.
     #[must_use]
     pub fn muted(self) -> Style {
-        Style::new().fg(MUTED.at(self.depth))
+        Style::new().fg(self.palette().muted.at(self.depth))
     }
 
     /// Vikunja blue, for the things the eye should land on.
     #[must_use]
     pub fn accent(self) -> Style {
-        Style::new().fg(ACCENT.at(self.depth))
+        Style::new().fg(self.palette().accent.at(self.depth))
     }
 
     /// Pane borders and rules.
     #[must_use]
     pub fn border(self) -> Style {
-        Style::new().fg(BORDER.at(self.depth))
+        Style::new().fg(self.palette().border.at(self.depth))
     }
 
     /// A column heading or a section title.
@@ -143,12 +270,12 @@ impl Theme {
     pub fn selected(self, focused: bool) -> Style {
         if focused {
             Style::new()
-                .bg(SELECTION_FOCUS.at(self.depth))
+                .bg(self.palette().selection_focus.at(self.depth))
                 .add_modifier(Modifier::BOLD)
         } else {
             // Visible, so the user can see where Tab will land them, but plainly quieter
             // than the pane they are driving.
-            Style::new().bg(SELECTION_IDLE.at(self.depth))
+            Style::new().bg(self.palette().selection_idle.at(self.depth))
         }
     }
 
@@ -160,7 +287,7 @@ impl Theme {
     #[must_use]
     pub fn pane(self, focused: bool) -> Style {
         if focused {
-            Style::new().fg(ACCENT.at(self.depth))
+            Style::new().fg(self.palette().accent.at(self.depth))
         } else {
             self.border()
         }
@@ -175,19 +302,19 @@ impl Theme {
     /// Something went wrong.
     #[must_use]
     pub fn error(self) -> Style {
-        Style::new().fg(OVERDUE.at(self.depth))
+        Style::new().fg(self.palette().overdue.at(self.depth))
     }
 
     /// Something the user should notice.
     #[must_use]
     pub fn warning(self) -> Style {
-        Style::new().fg(SOON.at(self.depth))
+        Style::new().fg(self.palette().soon.at(self.depth))
     }
 
     /// Something worked.
     #[must_use]
     pub fn ok(self) -> Style {
-        Style::new().fg(OK.at(self.depth))
+        Style::new().fg(self.palette().ok.at(self.depth))
     }
 
     /// How a priority reads.
@@ -394,5 +521,49 @@ mod tests {
         assert_eq!(theme.priority(2), theme.muted());
         assert_ne!(theme.priority(3), theme.muted());
         assert_ne!(theme.priority(5), theme.priority(4));
+    }
+
+    /// The WCAG contrast ratio between two colours.
+    fn contrast(a: Shade, b: Shade) -> f64 {
+        let light = |shade: Shade| {
+            let channel = |value: u8| {
+                let value = f64::from(value) / 255.0;
+                if value <= 0.04045 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            let (r, g, b) = shade.rgb;
+            0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b) + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn every_text_colour_reads_on_its_own_page() {
+        for (name, p) in [("dark", &DARK), ("light", &LIGHT)] {
+            for shade in [p.ink, p.accent, p.muted, p.overdue, p.soon, p.ok] {
+                let ratio = contrast(shade, p.page);
+                assert!(ratio >= 4.0, "{name}: {shade:?} is {ratio:.1}");
+            }
+        }
+        let p = &LIGHT;
+        for shade in [p.ink, p.accent, p.muted, p.overdue, p.soon, p.ok] {
+            for row in [p.selection_focus, p.selection_idle] {
+                let ratio = contrast(shade, row);
+                assert!(ratio >= 3.0, "{shade:?} on {row:?} is {ratio:.1}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mode_survives_being_remembered_and_three_presses_come_back_round() {
+        for mode in [Mode::Terminal, Mode::Light, Mode::Dark] {
+            assert_eq!(Mode::parse(mode.as_str()), mode);
+            assert_eq!(mode.next().next().next(), mode);
+        }
+        assert_eq!(Mode::parse("sepia"), Mode::Terminal);
     }
 }

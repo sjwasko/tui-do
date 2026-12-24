@@ -41,8 +41,8 @@ pub use outbox::{
 };
 pub use projects::{ProjectFilter, ProjectOrder, ProjectSort};
 pub use state::{
-    refused_create, CURRENT_USER, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL, LAST_RECONCILE,
-    PAGE_CAP,
+    refused_create, COLOR_MODE, CURRENT_USER, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL,
+    LAST_RECONCILE, PAGE_CAP,
 };
 pub use tasks::{
     due_soon_before, ProjectCounts, ServerApply, TaskCount, TaskFilter, TaskOrder, TaskSort,

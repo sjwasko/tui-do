@@ -17,13 +17,13 @@ Projects               │ Renew the passport      Home        backen… Sep 23 
                        │      │ Previous column layout                                 H │
                        │      │ Add or remove labels                                   l │
                        │      │ Undo the last change                                   U │
+                       │      │ Light, dark or terminal colors                       z t │
                        │      │ Back to the list, then out of a search               Esc │
                        │      │ Show or hide completed tasks                         z d │
                        │      │ Open the selected task                             Enter │
                        │      │ Edit the selected task                                 e │
                        │      │ Open a link in the selected task                       o │
                        │      │ Delete the task                                  x / Del │
-                       │      │                                                          │
                        │      │                                                          │
                        │      └──────────────────────────────────────────────────────────┘
                        │                                                        │

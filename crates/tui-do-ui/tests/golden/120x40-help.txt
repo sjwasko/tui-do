@@ -2,15 +2,14 @@ tui-do  Work › List  Table (soon)  Kanban (soon)                              
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   All tasks          4 │ Title                   Project    Labels   Due        │ Fix the token refresh that drops the
   Due soon           2 │ !!!!! Fix the token re… Work        urgent  2 days ago │ cookie
-  Favorites          2 │ !!! Ship the release    Work                Tomorrow   │ ──────────────────────────────────────
-Proje┌Keys───────────────────────────────────────────────────────────────────────────────────────────────────────┐
-▾ Hom│Navigation                                             Tasks                                               │
-    E│  j / ↓       Move down                                  n           Add a task                            │
-  Wor│  k / ↑       Move up                                    e           Edit the selected task                │
-     │  C-d / PgDn  Page down                                  t           Mark done, or not done                │
+  Fav┌Keys───────────────────────────────────────────────────────────────────────────────────────────────────────┐──────
+Proje│Navigation                                             Tasks                                               │
+▾ Hom│  j / ↓       Move down                                  n           Add a task                            │
+    E│  k / ↑       Move up                                    e           Edit the selected task                │
+  Wor│  C-d / PgDn  Page down                                  t           Mark done, or not done                │
      │  C-u / PgUp  Page up                                    p           Set priority                          │
-     │  g g / Home  Jump to the top                            d           Set the due date                      │e set
-     │  G / End     Jump to the bottom                         o           Open a link in the selected task      │
+     │  g g / Home  Jump to the top                            d           Set the due date                      │
+     │  G / End     Jump to the bottom                         o           Open a link in the selected task      │e set
      │  Tab         Focus the next pane                        m           Move to another project               │
      │  S-Tab       Focus the previous pane                    l           Add or remove labels                  │
      │  Esc         Back to the list, then out of a search     c           Read or add comments                  │
@@ -23,6 +22,7 @@ Proje┌Keys──────────────────────�
      │                                                         z s         Show or hide the sidebar              │
      │                                                         z p         Show or hide the preview pane         │
      │                                                         z d         Show or hide completed tasks          │
+     │                                                         z t         Light, dark or terminal colors        │
      │                                                         L           Next column layout                    │
      │                                                         H           Previous column layout                │
      │                                                                                                           │

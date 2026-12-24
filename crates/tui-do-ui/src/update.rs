@@ -29,6 +29,7 @@ use crate::overlay::{land, Landed};
 use crate::query::{Scope, TASK_LIMIT};
 use crate::rows;
 use crate::sidebar::{self, SidebarTarget};
+use crate::theme::Mode;
 use crate::urls;
 
 /// Apply a message.
@@ -748,6 +749,7 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
             }));
             reload_tasks(model)
         }
+        Action::NextMode => next_mode(model),
         Action::NextLayout => switch_layout(model, 1),
         Action::PreviousLayout => switch_layout(model, -1),
         Action::Search => {
@@ -1117,6 +1119,23 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
 fn sorted(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
     candidates.sort_by_key(|candidate| candidate.title.to_lowercase());
     candidates
+}
+
+fn next_mode(model: &mut Model) -> Vec<Effect> {
+    if !model.theme.has_colour() {
+        model.toast(Toast::info(
+            "No light or dark mode: this terminal has no color",
+        ));
+        return Vec::new();
+    }
+    let mode = model.theme.mode().next();
+    model.theme = model.theme.with_mode(mode);
+    model.toast(Toast::info(match mode {
+        Mode::Terminal => "Terminal colors",
+        Mode::Light => "Light mode",
+        Mode::Dark => "Dark mode",
+    }));
+    vec![Effect::RememberMode(mode)]
 }
 
 fn quit(model: &mut Model) -> Vec<Effect> {

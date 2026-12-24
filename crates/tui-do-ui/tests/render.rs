@@ -1623,3 +1623,40 @@ fn the_version_is_in_the_header_and_on_a_phone_in_the_help() {
     assert!(drawn.contains("9.8.7-dev (abc1234)"), "{drawn}");
     assert!(drawn.contains("j/k scrolls"), "{drawn}");
 }
+
+#[test]
+fn z_t_paints_every_cell_of_the_screen_and_of_a_modal() {
+    use ratatui::style::Color;
+    use tui_do_ui::theme::Mode;
+
+    let cells = |model: &Model| {
+        let (width, height) = model.size;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| view(model, frame)).unwrap();
+        terminal.backend().buffer().content.clone()
+    };
+    let mut model = fixture((160, 50));
+    let before = cells(&model);
+    assert!(before.iter().any(|cell| cell.bg == Color::Reset));
+
+    for mode in [Mode::Light, Mode::Dark] {
+        press_all(&mut model, &chars("zt"));
+        assert_eq!(model.theme.mode(), mode);
+        for modal in [false, true] {
+            if modal {
+                key(&mut model, KeyCode::Char('?'));
+            }
+            assert!(
+                cells(&model)
+                    .iter()
+                    .all(|cell| cell.bg != Color::Reset && cell.fg != Color::Reset),
+                "{mode:?}, modal {modal}"
+            );
+        }
+        key(&mut model, KeyCode::Esc);
+    }
+
+    press_all(&mut model, &chars("zt"));
+    model.status.toast = None;
+    assert!(cells(&model) == before, "the third press puts it all back");
+}

@@ -369,6 +369,7 @@ launch after upgrading lists what moved; `d` on that screen stops it appearing a
 |---|---|
 | `z s` / `z p` | Show or hide the sidebar / preview pane |
 | `z d` | Show or hide completed tasks |
+| `z t` | Light mode, dark mode, then your terminal's own colors |
 | `L` / `H` | Next / previous column layout |
 | `r`, `F5` | Sync: push, then fetch what changed |
 | `R` | Sync everything, so deletions made elsewhere are noticed |

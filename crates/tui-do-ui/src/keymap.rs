@@ -202,6 +202,8 @@ pub enum Action {
     TogglePreview,
     /// Show completed tasks alongside open ones.
     ToggleDoneTasks,
+    /// Light mode, dark mode, then the terminal's own colours.
+    NextMode,
     /// Switch to the next column layout.
     NextLayout,
     /// Switch to the previous column layout.
@@ -469,6 +471,13 @@ pub const KEYMAP: &[Binding] = &[
         context: Context::Global,
         group: Group::View,
         doc: "Show or hide completed tasks",
+    },
+    Binding {
+        keys: &[chord![Key::char('z'), Key::char('t')]],
+        action: Action::NextMode,
+        context: Context::Global,
+        group: Group::View,
+        doc: "Light, dark or terminal colors",
     },
     Binding {
         keys: &[chord![Key::char('L')]],

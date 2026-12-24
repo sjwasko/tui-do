@@ -47,6 +47,9 @@ pub const LAST_PROJECT: &str = "ui.last_project";
 /// same reason: one flag is not worth a table.
 pub const KEYS_NOTICE_DISMISSED: &str = "ui.keys_notice_dismissed";
 
+/// Light mode, dark mode, or the terminal's own colours.
+pub const COLOR_MODE: &str = "ui.color_mode";
+
 /// Where the server's reason for refusing the create of `subject` is kept.
 ///
 /// A create may be sent by another process than the one that queued it, and a refused one

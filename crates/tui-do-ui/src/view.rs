@@ -46,6 +46,7 @@ pub fn view(model: &Model, frame: &mut Frame) {
     for modal in &model.modals {
         draw_modal(model, modal, frame);
     }
+    model.theme.paint(frame.buffer_mut());
 }
 
 /// Breadcrumb, view tabs and the sync indicator.

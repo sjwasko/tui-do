@@ -6263,3 +6263,33 @@ fn a_task_deleted_elsewhere_is_named() {
         assert_eq!(model.status.toast.clone().unwrap().text, said);
     }
 }
+
+#[test]
+fn z_t_goes_light_then_dark_then_back_and_remembers_each() {
+    use tui_do_ui::theme::{ColorDepth, Mode, Theme};
+
+    let mut model = loaded();
+    model.theme = Theme::new(ColorDepth::TrueColor);
+    for (mode, said) in [
+        (Mode::Light, "Light mode"),
+        (Mode::Dark, "Dark mode"),
+        (Mode::Terminal, "Terminal colors"),
+    ] {
+        press(&mut model, 'z');
+        let effects = press(&mut model, 't');
+        assert_eq!(model.theme.mode(), mode);
+        assert_eq!(model.status.toast.as_ref().unwrap().text, said);
+        assert!(effects
+            .iter()
+            .any(|e| matches!(e, Effect::RememberMode(m) if *m == mode)));
+    }
+
+    // Without colour there is nothing to switch, so it says so and remembers nothing.
+    model.theme = Theme::new(ColorDepth::None);
+    press(&mut model, 'z');
+    let effects = press(&mut model, 't');
+    assert_eq!(model.theme.mode(), Mode::Terminal);
+    assert!(effects.is_empty());
+    let toast = model.status.toast.as_ref().unwrap();
+    assert!(toast.text.contains("no color"), "{}", toast.text);
+}
