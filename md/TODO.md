@@ -11,7 +11,17 @@ note nobody re-reads.
 Keep it honest. An item moves to **Done** when it ships, and a decision moves to a design
 note in `md/` when it is taken. Items carry the date they were raised.
 
-Last touched 2026-11-09.
+Last touched 2026-12-24.
+
+> **Decided 2026-12-24: no more commands for agents. Item 3a is dropped, not deferred.**
+> Vikunja's own MCP server is the better way for an agent to read, complete and move tasks,
+> and the README now sends people there (<https://vikunja.io/help/mcp/>). `tui-do add` stays.
+>
+> **Order agreed 2026-12-24:** v1.2.3 fixes BUG-36 to BUG-39. Then **comments** for v1.3.0.
+> Proposed beside it, and not yet agreed one by one: the due date kept in narrow windows
+> (at 45 columns the list shows title, project and labels), start date in the edit form, a
+> message when a task was deleted elsewhere, and item 14's Ctrl-E. Subtasks are proposed for
+> v1.4.0. Standalone mode needs a design note first.
 
 > **Decided 2026-11-09: tui-do will not build an MCP server.** Vikunja has released an
 > official MCP server upstream, in the main Vikunja codebase. That makes item 3b redundant:
@@ -385,7 +395,11 @@ outcome is a confusing startup error, not a partial migration and not corruption
 the good version of this bug, and it is still worth closing: read the version inside the
 same immediate transaction that applies the migration.
 
-**(d) The lease.** Covered by the diagram and unchanged by any of the above. Worth stating
+**(d) ~~The lease.~~ Done 2026-12-24 for sending (BUG-36),** as an operating-system file
+lock rather than a row with an expiry: `store/turn.rs`. It does not cover pulls, so several
+processes still each fetch their own.
+
+The original entry: covered by the diagram and unchanged by any of the above. Worth stating
 plainly so the two are not confused: **(b) stops two processes corrupting each other's
 database writes; the lease stops two processes duplicating each other's server writes.**
 Nothing about a transaction closes the `pending()` → network → `settle` gap, because that
@@ -1221,7 +1235,8 @@ diagram implies.
 
 ### Still open
 
-- **How long is the lease?** Too short and a full pull (78 pages, **25s measured** against dev) loses it
+- ~~**How long is the lease?**~~ **No length, 2026-12-24:** the kernel frees a file lock when
+  its holder exits. The question as it stood: too short and a full pull (78 pages, **25s measured** against dev) loses it
   mid-sync; too long and a crashed agent blocks the network for that long. The diagram says
   `expires 12:04:30` without naming the interval. Choose it deliberately.
 - **An agent that holds the lease and dies mid-send.** The expiry frees the lease, but the
@@ -1299,7 +1314,7 @@ they are commitments rather than ideas.
 | | status |
 |---|---|
 | macOS port | **done** — `v1.0.1`, plus a Homebrew tap. Item 2 is the remaining honesty gap |
-| Agentic AI | `tui-do add` with `--dry-run`/`--tokens` and `skills/tui-do/SKILL.md` today; 3a if built. **No MCP server** (decided 2026-11-09) — Vikunja's official one covers that, and a follow-up on the forum should say so |
+| Agentic AI | `tui-do add` with `--dry-run`/`--tokens` and `skills/tui-do/SKILL.md`. 3a dropped 2026-12-24; the README points to Vikunja's MCP server for the rest. **No MCP server** (decided 2026-11-09) — Vikunja's official one covers that, and a follow-up on the forum should say so |
 | Comments | not started |
 | Subtasks | not started |
 | WSL support | not started; Windows is currently answered with "use WSL". *Decided 2026-11-10: left as is for v1.2.0.* Untested; the likely gap is `o`, which sees WSLg's display and tries `xdg-open` rather than copying |

@@ -60,8 +60,11 @@ jobs:
       fail-fast: true
       matrix:
         include:
+          # Not `ubuntu-latest`. The 26.04 runners install Ubuntu's `amd64v3` packages,
+          # whose GCC compiles for AVX2 unless told otherwise, and v1.1.0 to v1.2.2 died
+          # with "Illegal instruction" on older processors for it (BUG-39).
           - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
+            os: ubuntu-24.04
             cross: false
           - target: aarch64-unknown-linux-musl
             os: ubuntu-latest
@@ -167,6 +170,15 @@ jobs:
             echo "tag $tag implies version $tag_version but the binary reported '$out'" >&2
             exit 1
           fi
+
+      # `--version` ran happily on the releases that crashed: it never reaches SQLite.
+      # `add` opens a store, so this runs the compiled C on a processor with nothing past
+      # the x86-64 baseline, and expects the ordinary "no project" error.
+      - name: run it on an emulated baseline processor
+        if: ${{ matrix.target == 'x86_64-unknown-linux-musl' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-user
+          scripts/check-baseline-cpu.sh target/${{ matrix.target }}/release/tui-do
 
       # This leg's binary cannot run here, so check the same claim against its source
       # instead: the workspace version the binary was built from.

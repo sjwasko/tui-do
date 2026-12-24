@@ -29,8 +29,8 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tui_do_api::Client;
 use tui_do_core::models::ProjectId;
 use tui_do_core::store::{
-    LabelFilter, LabelSort, Mutation, ProjectFilter, ProjectSort, Subject, KEYS_NOTICE_DISMISSED,
-    LAST_PROJECT, LAST_PULL,
+    refused_create, LabelFilter, LabelSort, Mutation, ProjectFilter, ProjectSort, Subject,
+    KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL,
 };
 use tui_do_core::sync::Reach;
 use tui_do_core::{Config, Store, Sync, SyncEvent};
@@ -1177,7 +1177,11 @@ fn timer_pass(
     }
 }
 
-/// Sync on a timer, and once at startup.
+/// How often the timer looks for a failed change whose backoff has ended. The shortest
+/// backoff is five seconds; a look is one small local read.
+const RETRY_LOOK: Duration = Duration::from_secs(5);
+
+/// Sync on a timer, and once at startup, and retry a failed change when it comes due.
 fn spawn_sync_timer(
     sync: Arc<Sync>,
     store: Store,
@@ -1191,11 +1195,34 @@ fn spawn_sync_timer(
     spawn_effect(tx.clone(), async move {
         let mut interval =
             tokio::time::interval(Duration::from_secs(settings.interval_seconds.max(30)));
+        let mut retries = tokio::time::interval(RETRY_LOOK);
+        retries.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut first = true;
         loop {
-            interval.tick().await;
+            let scheduled = tokio::select! {
+                biased;
+                _ = interval.tick() => true,
+                _ = retries.tick() => false,
+            };
             if stop.load(Ordering::SeqCst) {
                 return;
+            }
+            if !scheduled {
+                // BUG-38: a failed entry's backoff used to end with nobody looking, so it
+                // waited for the next full interval.
+                if store
+                    .retry_is_due(chrono::Utc::now())
+                    .await
+                    .unwrap_or(false)
+                {
+                    spawn_sync(
+                        Arc::clone(&sync),
+                        tx.clone(),
+                        Pass::Push,
+                        Trigger::Scheduled,
+                    );
+                }
+                continue;
             }
             let last_reconcile = store.last_reconcile().await.ok().flatten();
             let pass = timer_pass(first, last_reconcile, chrono::Utc::now());
@@ -1217,12 +1244,22 @@ fn spawn_sync_timer(
 /// Whether to greet this launch with the notice that the keys moved onto Vikunja's.
 ///
 /// Only a store that has synced before has a user who learned the old keys; a fresh
-/// install has nothing to unlearn. Read errors answer "no": a notice is not worth
-/// guessing about.
+/// install has nothing to unlearn, and is marked so here: by its second launch it has
+/// synced too, and would look like an old one (BUG-37). Read errors answer "no": a notice
+/// is not worth guessing about.
 async fn keys_notice_owed(store: &Store) -> bool {
     let dismissed = store.state(KEYS_NOTICE_DISMISSED).await.ok().flatten();
-    let synced = store.state(LAST_PULL).await.ok().flatten();
-    dismissed.is_none() && synced.is_some()
+    if dismissed.is_some() {
+        return false;
+    }
+    match store.state(LAST_PULL).await {
+        Ok(Some(_)) => true,
+        Ok(None) => {
+            let _ = store.set_state(KEYS_NOTICE_DISMISSED, "new install").await;
+            false
+        }
+        Err(_) => false,
+    }
 }
 
 /// The release that moved the keys. Pinned rather than read from `CARGO_PKG_VERSION`,
@@ -1729,6 +1766,16 @@ pub async fn add(
     let mut heard = Vec::new();
     while let Ok(event) = events.try_recv() {
         heard.push(event);
+    }
+    // Another tui-do may have sent this task on its way past, and heard the refusal.
+    for subject in &queued.subjects {
+        if let Ok(Some(message)) = store.state(&refused_create(*subject)).await {
+            heard.push(SyncEvent::Rejected {
+                subject: *subject,
+                kind: "create_task".to_string(),
+                message,
+            });
+        }
     }
     let said = push_report(pushed, &heard, &queued.subjects);
     for line in &said.lines {
@@ -2339,15 +2386,8 @@ mod tests {
     /// The key-change notice is for upgraders only, and `d` turns it off for good.
     #[tokio::test]
     async fn the_keys_notice_is_owed_to_a_synced_store_until_dismissed() {
-        let dir = std::env::temp_dir().join(format!("tui-do-keys-notice-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Store::open(dir.join("tui-do.db")).await.unwrap();
-
-        assert!(
-            !keys_notice_owed(&store).await,
-            "a fresh install has nothing to unlearn"
-        );
+        // Synced before this build ever looked: someone who learned the old keys.
+        let store = Store::in_memory().unwrap();
         store
             .set_state(LAST_PULL, "2026-11-01T00:00:00Z")
             .await
@@ -2359,11 +2399,8 @@ mod tests {
         store.set_state(KEYS_NOTICE_DISMISSED, "1").await.unwrap();
         assert!(
             !keys_notice_owed(&store).await,
-            "and told only until they say stop"
+            "and not again once dismissed"
         );
-
-        drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3503,5 +3540,13 @@ mod tests {
     #[test]
     fn an_opener_that_cannot_start_is_an_error() {
         assert!(open_detached("tui-do-no-such-opener", "https://example.com", |_| {}).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_new_install_is_never_told_the_keys_have_changed() {
+        let store = Store::in_memory().unwrap();
+        assert!(!keys_notice_owed(&store).await, "the first launch");
+        store.set_state(LAST_PULL, "2026-12-24").await.unwrap();
+        assert!(!keys_notice_owed(&store).await, "the second, once synced");
     }
 }

@@ -48,6 +48,16 @@ pub const LAST_PROJECT: &str = "ui.last_project";
 /// same reason: one flag is not worth a table.
 pub const KEYS_NOTICE_DISMISSED: &str = "ui.keys_notice_dismissed";
 
+/// Where the server's reason for refusing the create of `subject` is kept.
+///
+/// A create may be sent by another process than the one that queued it, and a refused one
+/// is rolled back, so without this `tui-do add` would find its task gone and could not say
+/// whether it was sent or refused. Provisional ids are never reused, so neither is a key.
+#[must_use]
+pub fn refused_create(subject: super::Subject) -> String {
+    format!("refused_create.{subject}")
+}
+
 /// Read a stored value.
 pub(super) fn read_state(connection: &Connection, key: &str) -> Result<Option<String>> {
     Ok(connection
