@@ -19,7 +19,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn now() -> jiff::ZonedDateTime {
-    "2026-08-31T12:00:00+00:00[UTC]"
+    "2026-08-31T12:00:00+00:00[+00:00]"
         .parse::<jiff::ZonedDateTime>()
         .unwrap()
 }

@@ -1337,7 +1337,7 @@ mod tests {
             .unwrap();
 
         let counts = store
-            .project_task_counts(&"2026-08-24T12:00:00+00:00[UTC]".parse().unwrap())
+            .project_task_counts(&"2026-08-24T12:00:00+00:00[+00:00]".parse().unwrap())
             .await
             .unwrap();
         assert_eq!(counts.for_project(ProjectId(1)).open, 1);

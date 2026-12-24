@@ -22,7 +22,7 @@ const API: &str = "/api/v1";
 const ASSIGNED: i64 = 41;
 
 fn now() -> jiff::ZonedDateTime {
-    "2026-08-30T12:00:00+00:00[UTC]"
+    "2026-08-30T12:00:00+00:00[+00:00]"
         .parse::<jiff::ZonedDateTime>()
         .unwrap()
 }

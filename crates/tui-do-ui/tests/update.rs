@@ -5213,14 +5213,14 @@ fn leaving_due_soon_takes_the_date_limit_off() {
 fn due_soon_moves_on_at_midnight_and_its_count_every_minute() {
     let mut model = showing_due_soon();
     let mut tick = |at: &str| update(&mut model, Msg::Tick(at.parse().unwrap()));
-    assert!(tick("2026-08-24T12:00:59+00:00[UTC]").is_empty());
+    assert!(tick("2026-08-24T12:00:59+00:00[+00:00]").is_empty());
     assert_eq!(
-        tick("2026-08-24T12:01:00+00:00[UTC]"),
+        tick("2026-08-24T12:01:00+00:00[+00:00]"),
         [Effect::LoadCounts],
         "a task may have become overdue"
     );
     let end: jiff::Timestamp = "2026-09-02T00:00:00Z".parse().unwrap();
-    let effects = tick("2026-08-25T00:00:00+00:00[UTC]");
+    let effects = tick("2026-08-25T00:00:00+00:00[+00:00]");
     assert!(
         effects.iter().any(|effect| matches!(
             effect,

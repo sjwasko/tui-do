@@ -28,7 +28,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 /// 2026-08-31 12:00 UTC, so `tomorrow` is 2026-09-01 at offset zero.
 fn now() -> jiff::ZonedDateTime {
-    "2026-08-31T12:00:00+00:00[UTC]"
+    "2026-08-31T12:00:00+00:00[+00:00]"
         .parse::<jiff::ZonedDateTime>()
         .unwrap()
 }
