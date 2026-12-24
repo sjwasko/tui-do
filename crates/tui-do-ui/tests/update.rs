@@ -222,6 +222,17 @@ fn a_page_moves_by_the_height_of_the_list() {
 }
 
 #[test]
+fn shift_tab_moves_back_a_pane_as_a_terminal_sends_it() {
+    // BUG-40: a terminal reports BackTab with Shift set, and the key table has it plain.
+    let mut model = loaded();
+    update(
+        &mut model,
+        Msg::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
+    );
+    assert_eq!(model.focus, Focus::Sidebar);
+}
+
+#[test]
 fn moving_down_the_sidebar_shows_that_project_and_remembers_it() {
     let mut model = loaded();
     // Tab cycles sidebar -> list -> preview, so the sidebar is one step back.
