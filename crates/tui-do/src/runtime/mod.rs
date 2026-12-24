@@ -1177,7 +1177,11 @@ fn timer_pass(
     }
 }
 
-/// Sync on a timer, and once at startup.
+/// How often the timer looks for a failed change whose backoff has ended. The shortest
+/// backoff is five seconds; a look is one small local read.
+const RETRY_LOOK: Duration = Duration::from_secs(5);
+
+/// Sync on a timer, and once at startup, and retry a failed change when it comes due.
 fn spawn_sync_timer(
     sync: Arc<Sync>,
     store: Store,
@@ -1191,11 +1195,34 @@ fn spawn_sync_timer(
     spawn_effect(tx.clone(), async move {
         let mut interval =
             tokio::time::interval(Duration::from_secs(settings.interval_seconds.max(30)));
+        let mut retries = tokio::time::interval(RETRY_LOOK);
+        retries.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut first = true;
         loop {
-            interval.tick().await;
+            let scheduled = tokio::select! {
+                biased;
+                _ = interval.tick() => true,
+                _ = retries.tick() => false,
+            };
             if stop.load(Ordering::SeqCst) {
                 return;
+            }
+            if !scheduled {
+                // BUG-38: a failed entry's backoff used to end with nobody looking, so it
+                // waited for the next full interval.
+                if store
+                    .retry_is_due(chrono::Utc::now())
+                    .await
+                    .unwrap_or(false)
+                {
+                    spawn_sync(
+                        Arc::clone(&sync),
+                        tx.clone(),
+                        Pass::Push,
+                        Trigger::Scheduled,
+                    );
+                }
+                continue;
             }
             let last_reconcile = store.last_reconcile().await.ok().flatten();
             let pass = timer_pass(first, last_reconcile, chrono::Utc::now());

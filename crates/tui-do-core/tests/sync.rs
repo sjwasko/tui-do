@@ -3494,3 +3494,35 @@ async fn an_edit_queued_mid_pass_goes_with_its_rejected_create() {
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 1, "something was sent for a provisional id");
 }
+
+#[tokio::test]
+async fn a_failed_entry_is_due_once_its_backoff_ends() {
+    // BUG-38: what the interface's timer asks before it retries unprompted.
+    let store = Store::in_memory().unwrap();
+    store
+        .upsert_projects(vec![Project {
+            id: ProjectId(1),
+            title: "Work".to_string(),
+            ..Project::default()
+        }])
+        .await
+        .unwrap();
+    let entry = store
+        .queue(Mutation::CreateTask {
+            task: Box::new(task(0, "later")),
+        })
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    assert!(!store.retry_is_due(now).await.unwrap(), "never tried");
+    store
+        .defer(entry.id, "down".to_string(), None)
+        .await
+        .unwrap();
+    assert!(
+        !store.retry_is_due(now).await.unwrap(),
+        "inside its backoff"
+    );
+    let later = now + chrono::TimeDelta::seconds(10);
+    assert!(store.retry_is_due(later).await.unwrap());
+}

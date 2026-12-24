@@ -918,6 +918,30 @@ impl Store {
         .await
     }
 
+    /// Whether an entry that failed has waited out its backoff.
+    ///
+    /// Only entries that were tried carry a `next_attempt_at`, so one queued behind a
+    /// failing entry does not count: it has nothing of its own to wait for.
+    ///
+    /// # Errors
+    /// [`crate::CoreError::Store`] on any SQL failure.
+    pub async fn retry_is_due(&self, now: DateTime<Utc>) -> Result<bool> {
+        self.read(move |connection| {
+            let mut statement = connection
+                .prepare("SELECT next_attempt_at FROM outbox WHERE next_attempt_at IS NOT NULL")?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                // Parsed, as the drain does, rather than compared as text: the stored
+                // fraction varies in length.
+                if is_due(parse_instant(Some(&row?)), now) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+        .await
+    }
+
     /// How many mutations are waiting.
     ///
     /// # Errors
