@@ -51,6 +51,12 @@ pub enum Effect {
     /// Remember the project to open on next launch. `None` means "everything".
     RememberProject(Option<ProjectId>),
 
+    /// Remember light mode, dark mode or neither for the next launch.
+    RememberMode(crate::theme::Mode),
+
+    /// Remember the set of colours for the next launch.
+    RememberColors(crate::theme::ColorSet),
+
     /// Remember not to show the key-change notice at startup again.
     DismissKeysNotice,
 

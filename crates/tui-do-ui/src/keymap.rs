@@ -202,6 +202,10 @@ pub enum Action {
     TogglePreview,
     /// Show completed tasks alongside open ones.
     ToggleDoneTasks,
+    /// Light mode, dark mode, then the terminal's own colours.
+    NextMode,
+    /// The next set of colours.
+    NextColors,
     /// Switch to the next column layout.
     NextLayout,
     /// Switch to the previous column layout.
@@ -287,6 +291,15 @@ pub struct Binding {
 }
 
 impl Binding {
+    /// The first way to press this, for a hint: `z t`.
+    #[must_use]
+    pub fn first_keys(&self) -> String {
+        self.keys.first().map_or_else(String::new, |chord| {
+            let keys: Vec<String> = chord.iter().map(ToString::to_string).collect();
+            keys.join(" ")
+        })
+    }
+
     /// The chords, rendered the way help shows them: `g g`, or `j / ↓` for alternatives.
     #[must_use]
     pub fn keys_display(&self) -> String {
@@ -469,6 +482,20 @@ pub const KEYMAP: &[Binding] = &[
         context: Context::Global,
         group: Group::View,
         doc: "Show or hide completed tasks",
+    },
+    Binding {
+        keys: &[chord![Key::char('z'), Key::char('t')]],
+        action: Action::NextMode,
+        context: Context::Global,
+        group: Group::View,
+        doc: "Light, dark or terminal colors",
+    },
+    Binding {
+        keys: &[chord![Key::char('z'), Key::char('c')]],
+        action: Action::NextColors,
+        context: Context::Global,
+        group: Group::View,
+        doc: "Color set: blue, green or calm",
     },
     Binding {
         keys: &[chord![Key::char('L')]],

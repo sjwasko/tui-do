@@ -15,6 +15,7 @@ use tui_do_core::ZonedTime;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use crate::groups::DueGroups;
 use crate::theme::Theme;
 
 /// The space between two columns.
@@ -185,6 +186,24 @@ pub struct RowContext<'a> {
     pub theme: Theme,
     /// The time the runtime last reported.
     pub now: &'a ZonedTime,
+    /// How the list is divided, when its rows sit under due-date headings.
+    ///
+    /// The first row on screen always has its heading above it, even part way through a
+    /// group, so the heights below do not depend on where the window happens to start.
+    pub groups: Option<DueGroups>,
+}
+
+impl RowContext<'_> {
+    /// Whether a heading goes between `task` and the row above it. `None` is the first row
+    /// on the screen, which always has one.
+    #[must_use]
+    pub fn headed(&self, above: Option<&Task>, task: &Task) -> bool {
+        self.groups.is_some_and(|groups| {
+            above.is_none_or(|above| {
+                groups.of(above.due_date.get()) != groups.of(task.due_date.get())
+            })
+        })
+    }
 }
 
 /// Lay out `tasks` into rows.
@@ -249,7 +268,7 @@ fn says_priority_in_the_title(columns: &[MeasuredColumn]) -> bool {
         .any(|column| column.column == Column::Priority)
 }
 
-/// How a high priority reads in the title: `!!!` at High, one more `!` per step above it.
+/// How a high priority reads in the title: `P3` and up, as in the priority column.
 ///
 /// `None` below High, because [`Theme::priority`] already draws nothing there -- colouring
 /// "low" spends the reader's attention on the tasks that least deserve it -- and `None`
@@ -259,8 +278,7 @@ fn priority_marker(task: &Task) -> Option<String> {
     if task.done || task.priority < 3 {
         return None;
     }
-    let steps = usize::try_from(task.priority.min(5)).unwrap_or(3);
-    Some("!".repeat(steps))
+    Some(format!("P{}", task.priority))
 }
 
 /// How many whole rows fit in `height` lines, starting at `first`.
@@ -277,8 +295,10 @@ pub fn fit(
 ) -> usize {
     let mut used = 0;
     let mut count = 0;
+    let mut above = None;
     for task in tasks.iter().skip(first) {
-        let row = row_height(task, columns, context);
+        let row = row_height(task, columns, context) + u16::from(context.headed(above, task));
+        above = Some(task);
         if count > 0 && used + row > height {
             break;
         }
@@ -306,7 +326,14 @@ pub fn first_visible(
         let Some(task) = tasks.get(candidate) else {
             continue;
         };
-        let row = row_height(task, columns, context);
+        // Its own heading is counted below, as the first row's: what a row further up adds
+        // is itself, and the heading of the row under it when that starts a new group.
+        let below = tasks.get(candidate + 1).filter(|_| candidate < index);
+        let row = row_height(task, columns, context)
+            + u16::from(below.map_or_else(
+                || context.headed(None, task),
+                |below| context.headed(Some(task), below),
+            ));
         // The selected row is kept whatever its height: one taller than the whole body
         // is drawn from its top and clipped, which is what the renderer does too.
         if candidate < index && used + row > height {
@@ -364,31 +391,10 @@ fn cell(
         }
     }
 
-    // Labels are the one cell that is not a single run of text: each chip carries the
-    // colour the server gave it.
+    // Labels are the one cell that is not a single run of text: each name has a dot in
+    // the colour the server gave it.
     if column.column == Column::Labels {
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        let mut used = 0u16;
-        for label in &task.labels {
-            let chip = format!(" {} ", label.title);
-            let chip_width = display_width(&chip);
-            if used + chip_width > width {
-                if spans.is_empty() {
-                    // Nothing fits whole, so show the first label cut short rather than a
-                    // lone ellipsis, which tells the reader there are labels but not which.
-                    spans.push(Span::styled(
-                        truncate(&chip, width),
-                        theme.label(&label.hex_color),
-                    ));
-                } else if used < width {
-                    spans.push(Span::styled("…".to_string(), theme.muted()));
-                }
-                break;
-            }
-            spans.push(Span::styled(chip, theme.label(&label.hex_color)));
-            used += chip_width;
-        }
-        return vec![Line::from(spans)];
+        return vec![Line::from(label_spans(task, width, theme))];
     }
 
     let (text, style) = match column.column {
@@ -469,6 +475,33 @@ fn cell(
         .into_iter()
         .map(|line| Line::from(Span::styled(line, style)))
         .collect()
+}
+
+/// A task's labels in `width` columns: a dot in each one's colour, then its name.
+#[must_use]
+pub fn label_spans(task: &Task, width: u16, theme: Theme) -> Vec<Span<'static>> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut used = 0u16;
+    for label in &task.labels {
+        let gap = if spans.is_empty() { "" } else { " " };
+        let needed = display_width(gap) + 2 + display_width(&label.title);
+        let dot = Span::styled(format!("{gap}● "), theme.label(&label.hex_color));
+        if used + needed > width {
+            if spans.is_empty() {
+                // Nothing fits whole, so show the first label cut short rather than a
+                // lone ellipsis, which tells the reader there are labels but not which.
+                let name = truncate(&label.title, width.saturating_sub(2));
+                spans.extend([dot, Span::styled(name, theme.muted())]);
+            } else if used + 2 <= width {
+                // A space first, or it reads as the last name cut short.
+                spans.push(Span::styled(" …".to_string(), theme.muted()));
+            }
+            break;
+        }
+        spans.extend([dot, Span::styled(label.title.clone(), theme.muted())]);
+        used += needed;
+    }
+    spans
 }
 
 /// How many terminal cells a string occupies.
@@ -991,6 +1024,7 @@ mod tests {
                 projects: &[],
                 theme,
                 now: &here(),
+                groups: None,
             },
         );
         assert_eq!(rows[0].height, MAX_ROW_LINES);
@@ -1025,6 +1059,7 @@ mod tests {
             projects: &[],
             theme: Theme::new(crate::theme::ColorDepth::TrueColor),
             now,
+            groups: None,
         }
     }
 
@@ -1097,8 +1132,8 @@ mod tests {
             assert_eq!(spans.len(), 1, "priority {priority} marked the title");
             assert_eq!(spans[0].0, "Renew the domain before it lapses");
         }
-        // From High up, one `!` per step, in the colour the theme already gives it.
-        for (priority, mark) in [(3, "!!!"), (4, "!!!!"), (5, "!!!!!")] {
+        // From High up, in the colour the theme already gives it.
+        for (priority, mark) in [(3, "P3"), (4, "P4"), (5, "P5")] {
             let spans = title_line(prioritised(priority), &columns);
             assert_eq!(spans[0].0, mark);
             assert_eq!(spans[0].1, plain_context(&here()).theme.priority(priority));
@@ -1147,8 +1182,8 @@ mod tests {
         // marked title gives up the room and every other row pays nothing.
         let columns = title_only(20);
         let spans = title_line(prioritised(3), &columns);
-        assert_eq!(spans[0].0, "!!!");
-        assert_eq!(display_width(&spans[1].0), 17);
+        assert_eq!(spans[0].0, "P3");
+        assert_eq!(display_width(&spans[1].0), 18);
         assert!(spans[1].0.ends_with('\u{2026}'));
 
         let plain = title_line(prioritised(0), &columns);

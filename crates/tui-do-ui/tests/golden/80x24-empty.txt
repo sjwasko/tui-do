@@ -1,24 +1,24 @@
-tui-do  Work › List  Table (soon)  Kanban (soon)                ⟳ synced 2m ago
-────────────────────────────────────────────────────────────────────────────────
- Title                              Project          Labels         Due
- No open tasks here. Press z d to include completed ones.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-0 tasks                                           ?:help  /:search  g:go  q:quit
+ tui-do                           ! 1 overdue   ○ 1 this week   ✓ synced 2m ago
+┏ Work · 0 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ by due date ┓
+┃ Pri Title                         Project         Labels                 Due ┃
+┃ No open tasks here. Press z d to include completed ones.                     ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ TASKS  n add  e edit  t done  d due  c comments  / search               ? help

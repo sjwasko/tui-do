@@ -41,12 +41,12 @@ pub use outbox::{
 };
 pub use projects::{ProjectFilter, ProjectOrder, ProjectSort};
 pub use state::{
-    refused_create, CURRENT_USER, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL, LAST_RECONCILE,
-    PAGE_CAP,
+    refused_create, COLOR_MODE, COLOR_SET, CURRENT_USER, KEYS_NOTICE_DISMISSED, LAST_PROJECT,
+    LAST_PULL, LAST_RECONCILE, PAGE_CAP,
 };
 pub use tasks::{
-    due_soon_before, ProjectCounts, ServerApply, TaskCount, TaskFilter, TaskOrder, TaskSort,
-    DUE_SOON_DAYS,
+    due_soon_before, midnight_after, ProjectCounts, ServerApply, TaskCount, TaskFilter, TaskOrder,
+    TaskSort, DUE_SOON_DAYS,
 };
 
 /// A handle to the local store.

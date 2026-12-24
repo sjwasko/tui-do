@@ -255,7 +255,10 @@ impl Harness {
                     .expect("the flag is stored");
                 Vec::new()
             }
-            Effect::RememberProject(_) | Effect::Quit => Vec::new(),
+            Effect::RememberProject(_)
+            | Effect::RememberMode(_)
+            | Effect::RememberColors(_)
+            | Effect::Quit => Vec::new(),
             other => panic!("the harness has no arm for {other:?}"),
         }
     }

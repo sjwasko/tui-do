@@ -8,8 +8,11 @@
 //! knows whether it is talking to a truecolor terminal, and `tui-do-ui` stays a pure
 //! function of what it is told.
 
+use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 use tui_do_core::ZonedTime;
+
+use crate::groups::DueGroup;
 
 /// How much colour the terminal can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -70,35 +73,294 @@ fn index_for((r, g, b): (u8, u8, u8)) -> u8 {
     (16 + 36 * axis(r) + 6 * axis(g) + axis(b)).min(231) as u8
 }
 
-/// Vikunja's palette, resolved for one terminal.
+/// Whose background the screen is drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// The terminal's own, transparency included.
+    #[default]
+    Terminal,
+    /// tui-do's light page.
+    Light,
+    /// tui-do's dark page.
+    Dark,
+}
+
+impl Mode {
+    /// The mode the next press of the key gives.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Terminal => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Terminal,
+        }
+    }
+
+    /// How the mode is remembered between launches.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// Read a remembered mode. Anything unknown is the terminal's own.
+    #[must_use]
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::Terminal,
+        }
+    }
+}
+
+/// Which set of colours tui-do draws in. Each has a light and a dark half.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorSet {
+    /// Vikunja's own blue.
+    #[default]
+    Blue,
+    /// A soft green.
+    Green,
+    /// A quieter blue on warm greys.
+    Calm,
+}
+
+impl ColorSet {
+    /// The set the next press of the key gives.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Blue => Self::Green,
+            Self::Green => Self::Calm,
+            Self::Calm => Self::Blue,
+        }
+    }
+
+    /// How the set is remembered between launches.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Blue => "blue",
+            Self::Green => "green",
+            Self::Calm => "calm",
+        }
+    }
+
+    /// Read a remembered set. Anything unknown is Vikunja's blue.
+    #[must_use]
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "green" => Self::Green,
+            "calm" => Self::Calm,
+            _ => Self::Blue,
+        }
+    }
+}
+
+/// One value for every colour tui-do draws in.
+struct Palette {
+    /// The page and the ordinary text on it.
+    page: Shade,
+    ink: Shade,
+    /// The strips at the top and bottom, and the date headings in the list.
+    surface: Shade,
+    /// The column headings, and the selected row of a pane that is not being driven.
+    panel: Shade,
+    /// The form field being typed into.
+    field: Shade,
+    accent: Shade,
+    muted: Shade,
+    border: Shade,
+    overdue: Shade,
+    soon: Shade,
+    ok: Shade,
+}
+
+const CALM_LIGHT: Palette = Palette {
+    page: Shade::new((251, 248, 243), Color::White),
+    ink: Shade::new((43, 45, 74), Color::Black),
+    surface: Shade::new((241, 236, 227), Color::Reset),
+    panel: Shade::new((228, 221, 208), Color::Gray),
+    field: Shade::new((207, 221, 245), Color::Gray),
+    accent: Shade::new((47, 95, 179), Color::Blue),
+    muted: Shade::new((92, 95, 117), Color::DarkGray),
+    border: Shade::new((185, 178, 166), Color::Gray),
+    overdue: Shade::new((176, 44, 67), Color::Red),
+    soon: Shade::new((133, 84, 0), Color::Magenta),
+    ok: Shade::new((42, 106, 73), Color::Green),
+};
+
+const CALM_DARK: Palette = Palette {
+    page: Shade::new((21, 24, 29), Color::Black),
+    ink: Shade::new((218, 214, 204), Color::White),
+    surface: Shade::new((28, 32, 39), Color::Reset),
+    panel: Shade::new((42, 48, 59), Color::DarkGray),
+    field: Shade::new((47, 65, 99), Color::DarkGray),
+    accent: Shade::new((134, 169, 226), Color::LightBlue),
+    muted: Shade::new((160, 166, 176), Color::Gray),
+    border: Shade::new((74, 82, 98), Color::DarkGray),
+    overdue: Shade::new((238, 130, 112), Color::Red),
+    soon: Shade::new((224, 184, 101), Color::Yellow),
+    ok: Shade::new((147, 181, 133), Color::Green),
+};
+
+const GREEN_LIGHT: Palette = Palette {
+    page: Shade::new((248, 249, 245), Color::White),
+    ink: Shade::new((36, 48, 43), Color::Black),
+    surface: Shade::new((238, 241, 234), Color::Reset),
+    panel: Shade::new((223, 230, 220), Color::Gray),
+    field: Shade::new((180, 218, 202), Color::Gray),
+    accent: Shade::new((31, 107, 87), Color::Green),
+    muted: Shade::new((83, 96, 90), Color::DarkGray),
+    border: Shade::new((174, 187, 178), Color::Gray),
+    overdue: Shade::new((169, 51, 58), Color::Red),
+    soon: Shade::new((127, 83, 0), Color::Magenta),
+    ok: Shade::new((44, 107, 52), Color::Green),
+};
+
+const GREEN_DARK: Palette = Palette {
+    page: Shade::new((19, 25, 23), Color::Black),
+    ink: Shade::new((214, 222, 216), Color::White),
+    surface: Shade::new((26, 34, 32), Color::Reset),
+    panel: Shade::new((38, 49, 45), Color::DarkGray),
+    field: Shade::new((46, 91, 76), Color::DarkGray),
+    accent: Shade::new((124, 196, 168), Color::LightGreen),
+    muted: Shade::new((157, 171, 164), Color::Gray),
+    border: Shade::new((70, 86, 80), Color::DarkGray),
+    overdue: Shade::new((239, 141, 128), Color::Red),
+    soon: Shade::new((227, 188, 108), Color::Yellow),
+    ok: Shade::new((156, 197, 138), Color::Green),
+};
+
+const BLUE_LIGHT: Palette = Palette {
+    page: Shade::new((255, 255, 255), Color::White),
+    ink: Shade::new((31, 37, 51), Color::Black),
+    surface: Shade::new((244, 246, 250), Color::Reset),
+    panel: Shade::new((230, 235, 244), Color::Gray),
+    field: Shade::new((211, 226, 255), Color::Gray),
+    accent: Shade::new((18, 87, 204), Color::Blue),
+    muted: Shade::new((86, 94, 112), Color::DarkGray),
+    border: Shade::new((180, 188, 203), Color::Gray),
+    overdue: Shade::new((179, 38, 30), Color::Red),
+    soon: Shade::new((133, 80, 0), Color::Magenta),
+    ok: Shade::new((30, 107, 60), Color::Green),
+};
+
+const BLUE_DARK: Palette = Palette {
+    page: Shade::new((17, 20, 27), Color::Black),
+    ink: Shade::new((225, 229, 238), Color::White),
+    surface: Shade::new((25, 29, 39), Color::Reset),
+    panel: Shade::new((37, 43, 57), Color::DarkGray),
+    field: Shade::new((36, 63, 112), Color::DarkGray),
+    accent: Shade::new((122, 171, 255), Color::LightBlue),
+    muted: Shade::new((154, 163, 181), Color::Gray),
+    border: Shade::new((70, 80, 102), Color::DarkGray),
+    overdue: Shade::new((255, 142, 132), Color::Red),
+    soon: Shade::new((237, 190, 98), Color::Yellow),
+    ok: Shade::new((134, 203, 155), Color::Green),
+};
+
+/// A palette, resolved for one terminal.
 ///
-/// The background is deliberately absent: a terminal application that paints its own
-/// background loses the user's transparency, their colour scheme and their eyes' idea of
-/// what a terminal looks like. tui-do paints foregrounds and selections only.
+/// By default no background is painted: doing so loses the user's transparency, their
+/// colour scheme and their eyes' idea of what a terminal looks like. Light and dark mode
+/// paint one because the user asked for it, in [`Theme::paint`] and nowhere else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Theme {
     depth: ColorDepth,
+    mode: Mode,
+    colors: ColorSet,
 }
 
-/// Vikunja's blue, which is the one colour the product is recognisable by.
-const ACCENT: Shade = Shade::new((25, 115, 255), Color::Blue);
-const MUTED: Shade = Shade::new((122, 128, 140), Color::DarkGray);
-const BORDER: Shade = Shade::new((68, 74, 88), Color::DarkGray);
-/// The selected row in the pane being driven. Bright enough to find at a glance in a
-/// tiled window, dark enough that the row's own text stays readable on top of it.
-const SELECTION_FOCUS: Shade = Shade::new((46, 82, 148), Color::Blue);
-
-/// The selected row in a pane that is not being driven. Present, not competing.
-const SELECTION_IDLE: Shade = Shade::new((38, 46, 64), Color::DarkGray);
-const OVERDUE: Shade = Shade::new((224, 84, 84), Color::Red);
-const SOON: Shade = Shade::new((230, 170, 60), Color::Yellow);
-const OK: Shade = Shade::new((90, 190, 120), Color::Green);
-
 impl Theme {
-    /// The theme for a terminal of this depth.
+    /// The theme for a terminal of this depth, on the terminal's own background.
     #[must_use]
     pub const fn new(depth: ColorDepth) -> Self {
-        Self { depth }
+        Self {
+            depth,
+            mode: Mode::Terminal,
+            colors: ColorSet::Blue,
+        }
+    }
+
+    /// The same theme in another mode.
+    #[must_use]
+    pub const fn with_mode(self, mode: Mode) -> Self {
+        Self { mode, ..self }
+    }
+
+    /// The mode in force.
+    #[must_use]
+    pub const fn mode(self) -> Mode {
+        self.mode
+    }
+
+    /// The same theme in another set of colours.
+    #[must_use]
+    pub const fn with_colors(self, colors: ColorSet) -> Self {
+        Self { colors, ..self }
+    }
+
+    /// The set of colours in force.
+    #[must_use]
+    pub const fn colors(self) -> ColorSet {
+        self.colors
+    }
+
+    /// Whether the terminal shows colour at all, without which there are no modes.
+    #[must_use]
+    pub fn has_colour(self) -> bool {
+        self.depth != ColorDepth::None
+    }
+
+    const fn palette(self) -> &'static Palette {
+        let light = matches!(self.mode, Mode::Light);
+        match (self.colors, light) {
+            (ColorSet::Blue, true) => &BLUE_LIGHT,
+            (ColorSet::Blue, false) => &BLUE_DARK,
+            (ColorSet::Green, true) => &GREEN_LIGHT,
+            (ColorSet::Green, false) => &GREEN_DARK,
+            (ColorSet::Calm, true) => &CALM_LIGHT,
+            (ColorSet::Calm, false) => &CALM_DARK,
+        }
+    }
+
+    /// Whether tui-do draws its own background. Shaded strips only make sense on one: the
+    /// terminal's could be any colour.
+    fn paints(self) -> bool {
+        self.mode != Mode::Terminal && self.has_colour()
+    }
+
+    fn shaded(self, shade: Shade) -> Style {
+        if self.paints() {
+            Style::new().bg(shade.at(self.depth))
+        } else {
+            Style::new()
+        }
+    }
+
+    /// Give every cell that was left to the terminal the mode's own colours.
+    ///
+    /// Run once over the finished frame rather than asked of each widget, so a new pane
+    /// or modal cannot forget it.
+    pub fn paint(self, buffer: &mut Buffer) {
+        if !self.paints() {
+            return;
+        }
+        let page = self.palette().page.at(self.depth);
+        let ink = self.palette().ink.at(self.depth);
+        for cell in &mut buffer.content {
+            if cell.bg == Color::Reset {
+                cell.bg = page;
+            }
+            if cell.fg == Color::Reset {
+                cell.fg = ink;
+            }
+        }
     }
 
     /// Ordinary text: whatever the terminal's foreground is.
@@ -110,19 +372,19 @@ impl Theme {
     /// Secondary text — counts, hints, empty values.
     #[must_use]
     pub fn muted(self) -> Style {
-        Style::new().fg(MUTED.at(self.depth))
+        Style::new().fg(self.palette().muted.at(self.depth))
     }
 
-    /// Vikunja blue, for the things the eye should land on.
+    /// The accent, for the things the eye should land on.
     #[must_use]
     pub fn accent(self) -> Style {
-        Style::new().fg(ACCENT.at(self.depth))
+        Style::new().fg(self.palette().accent.at(self.depth))
     }
 
     /// Pane borders and rules.
     #[must_use]
     pub fn border(self) -> Style {
-        Style::new().fg(BORDER.at(self.depth))
+        Style::new().fg(self.palette().border.at(self.depth))
     }
 
     /// A column heading or a section title.
@@ -131,24 +393,54 @@ impl Theme {
         self.muted().add_modifier(Modifier::BOLD)
     }
 
-    /// The selected row, brighter in the pane that has focus.
+    /// The background of the top and bottom strips and of a date heading.
+    #[must_use]
+    pub fn surface(self) -> Style {
+        self.shaded(self.palette().surface)
+    }
+
+    /// The background of the column headings.
+    #[must_use]
+    pub fn panel(self) -> Style {
+        self.shaded(self.palette().panel)
+    }
+
+    /// A form field's value, marked while it has the keyboard.
+    #[must_use]
+    pub fn field(self, focused: bool) -> Style {
+        match (focused, self.paints()) {
+            (true, true) => self.shaded(self.palette().field),
+            (true, false) => self.text().add_modifier(Modifier::UNDERLINED),
+            (false, _) => self.surface(),
+        }
+    }
+
+    /// The selected row, for the whole row: every span on it takes this one colour.
     ///
-    /// Both states are a background colour, deliberately. The unfocused row used
-    /// `REVERSED`, which swaps each *span's* own colour into its background — so a row
-    /// carrying a due-soon date turned into a yellow bar, an overdue one into a red bar,
-    /// and the labels into whatever the server had coloured them. The result was that
-    /// the pane the user was *not* driving wore the loudest thing on the screen, while
-    /// the focused pane got a quiet dark blue. The salience was backwards.
+    /// A row's own colours -- a red date, a label -- were kept on the bar until 1.3, and
+    /// some of them could barely be read there. One colour of text on one colour of bar is
+    /// a pair that can be checked, and is.
     #[must_use]
     pub fn selected(self, focused: bool) -> Style {
+        if !self.has_colour() {
+            return Style::new().add_modifier(if focused {
+                Modifier::REVERSED
+            } else {
+                Modifier::BOLD
+            });
+        }
+        let p = self.palette();
         if focused {
             Style::new()
-                .bg(SELECTION_FOCUS.at(self.depth))
+                .bg(p.accent.at(self.depth))
+                .fg(p.page.at(self.depth))
                 .add_modifier(Modifier::BOLD)
         } else {
             // Visible, so the user can see where Tab will land them, but plainly quieter
             // than the pane they are driving.
-            Style::new().bg(SELECTION_IDLE.at(self.depth))
+            Style::new()
+                .bg(p.panel.at(self.depth))
+                .fg(p.ink.at(self.depth))
         }
     }
 
@@ -160,10 +452,22 @@ impl Theme {
     #[must_use]
     pub fn pane(self, focused: bool) -> Style {
         if focused {
-            Style::new().fg(ACCENT.at(self.depth))
+            Style::new().fg(self.palette().accent.at(self.depth))
         } else {
             self.border()
         }
+    }
+
+    /// A pane's title.
+    #[must_use]
+    pub fn title(self, focused: bool) -> Style {
+        // An explicit reset, or the title would take the colour of the border under it.
+        let style = if focused {
+            self.accent()
+        } else {
+            Style::new().fg(Color::Reset)
+        };
+        style.add_modifier(Modifier::BOLD)
     }
 
     /// A completed task.
@@ -175,19 +479,19 @@ impl Theme {
     /// Something went wrong.
     #[must_use]
     pub fn error(self) -> Style {
-        Style::new().fg(OVERDUE.at(self.depth))
+        Style::new().fg(self.palette().overdue.at(self.depth))
     }
 
     /// Something the user should notice.
     #[must_use]
     pub fn warning(self) -> Style {
-        Style::new().fg(SOON.at(self.depth))
+        Style::new().fg(self.palette().soon.at(self.depth))
     }
 
     /// Something worked.
     #[must_use]
     pub fn ok(self) -> Style {
-        Style::new().fg(OK.at(self.depth))
+        Style::new().fg(self.palette().ok.at(self.depth))
     }
 
     /// How a priority reads.
@@ -204,48 +508,57 @@ impl Theme {
         }
     }
 
-    /// How a due date reads, relative to `now`.
+    /// How a due date reads, relative to `now`: the colour of the group it is listed under.
     #[must_use]
     pub fn due(self, due: Option<jiff::Timestamp>, done: bool, now: &ZonedTime) -> Style {
-        let Some(due) = due else {
-            return self.muted();
-        };
-        if done {
-            return self.muted();
+        match DueGroup::of(due, now) {
+            DueGroup::None => self.muted(),
+            _ if done => self.muted(),
+            DueGroup::Overdue => self.error(),
+            DueGroup::Today => self.warning(),
+            DueGroup::Week | DueGroup::Later => self.text(),
         }
-        // Every question here is about the instant, not the calendar -- "is it past" and
-        // "is it within 48 hours" mean the same thing in any zone -- so the offset is
-        // dropped rather than honoured, unlike in `relative_date`.
-        let now = now.timestamp();
-        if due < now {
-            return self.error();
-        }
-        if due.duration_since(now) < jiff::SignedDuration::from_hours(48) {
-            return self.warning();
-        }
-        self.text()
     }
 
-    /// A label chip, coloured the way the server says.
+    /// The heading of a group of due dates.
+    #[must_use]
+    pub fn group(self, group: DueGroup) -> Style {
+        match group {
+            DueGroup::Overdue => self.error(),
+            DueGroup::Today => self.warning(),
+            DueGroup::Week => self.accent(),
+            DueGroup::Later | DueGroup::None => self.muted(),
+        }
+        .add_modifier(Modifier::BOLD)
+    }
+
+    /// The dot in front of a label's name, in the colour the server gave it.
     ///
-    /// The foreground is chosen from the background's luminance rather than fixed, so a
-    /// pale yellow label is not white-on-white — which is what makes user-chosen colours
-    /// safe to honour at all.
+    /// Moved towards the text colour until it shows on the page, so a pale yellow label is
+    /// not a blank on white.
     #[must_use]
     pub fn label(self, hex: &str) -> Style {
-        let Some((r, g, b)) = parse_hex(hex) else {
+        let Some(mut rgb) = parse_hex(hex) else {
             return self.accent();
         };
-        if self.depth == ColorDepth::None {
+        if !self.has_colour() {
             return self.text();
         }
-        let background = Shade::new((r, g, b), Color::Blue).at(self.depth);
-        let foreground = if luminance(r, g, b) > 0.55 {
-            Color::Black
-        } else {
-            Color::White
-        };
-        Style::new().bg(background).fg(foreground)
+        let p = self.palette();
+        let nearer = |from: u8, to: u8| ((u16::from(from) * 4 + u16::from(to)) / 5) as u8;
+        for _ in 0..20 {
+            if contrast(rgb, p.page.rgb) >= 3.0 {
+                break;
+            }
+            let ink = p.ink.rgb;
+            rgb = (
+                nearer(rgb.0, ink.0),
+                nearer(rgb.1, ink.1),
+                nearer(rgb.2, ink.2),
+            );
+        }
+        // Sixteen colours cannot say which label this is, so there the dot is only a dot.
+        Style::new().fg(Shade::new(rgb, p.accent.ansi).at(self.depth))
     }
 }
 
@@ -261,9 +574,7 @@ impl Theme {
 /// hold in their head, not to be a palette: a ninth entry is another name to remember and
 /// another row the hint cannot fit. Anything outside them is still typeable as hex.
 ///
-/// The codes are the flat-UI set, picked to be distinguishable at a glance in a terminal
-/// and to straddle [`Theme::label`]'s black-on-light threshold sensibly -- `yellow` and
-/// `orange` take dark text, the rest light.
+/// The codes are the flat-UI set, picked to be distinguishable at a glance in a terminal.
 pub const COLOUR_NAMES: [(&str, &str); 8] = [
     ("red", "e05454"),
     ("orange", "e67e22"),
@@ -314,14 +625,25 @@ pub fn parse_hex(hex: &str) -> Option<(u8, u8, u8)> {
     Some((component(0)?, component(2)?, component(4)?))
 }
 
-/// Perceived brightness, 0.0 to 1.0.
-fn luminance(r: u8, g: u8, b: u8) -> f32 {
-    // The sRGB coefficients, which weight green far above blue because eyes do.
-    (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.0
+/// The WCAG contrast ratio between two colours: 1 is none, 4.5 is comfortable text.
+fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+    let light = |(r, g, b): (u8, u8, u8)| {
+        let channel = |value: u8| {
+            let value = f64::from(value) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b) + 0.05
+    };
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::test_clock::{here, now};
@@ -342,7 +664,7 @@ mod tests {
         ));
         assert_eq!(
             Theme::new(ColorDepth::TrueColor).error().fg,
-            Some(Color::Rgb(224, 84, 84))
+            Some(Color::Rgb(255, 142, 132))
         );
     }
 
@@ -365,21 +687,38 @@ mod tests {
     }
 
     #[test]
-    fn a_pale_label_gets_dark_text_and_a_dark_one_gets_pale_text() {
-        let theme = Theme::new(ColorDepth::TrueColor);
-        assert_eq!(theme.label("ffee55").fg, Some(Color::Black));
-        assert_eq!(theme.label("1d3f8f").fg, Some(Color::White));
+    fn every_label_colour_shows_on_every_page() {
+        for (mode, colors) in painted() {
+            let theme = Theme::new(ColorDepth::TrueColor)
+                .with_mode(mode)
+                .with_colors(colors);
+            for hex in ["ffffff", "ffee55", "000000", "1d3f8f", "95a5a6"] {
+                let Some(Color::Rgb(r, g, b)) = theme.label(hex).fg else {
+                    panic!("{hex} has no colour");
+                };
+                assert!(
+                    contrast((r, g, b), theme.palette().page.rgb) >= 3.0,
+                    "{hex}"
+                );
+            }
+        }
+        // One that already shows is left as the server gave it.
+        let dark = Theme::new(ColorDepth::TrueColor);
+        assert_eq!(dark.label("ffee55").fg, Some(Color::Rgb(255, 238, 85)));
     }
 
     #[test]
     fn a_due_date_reads_by_how_soon_it_is_and_a_done_task_stops_shouting() {
         let theme = Theme::new(ColorDepth::TrueColor);
         let yesterday = now() - jiff::SignedDuration::from_hours(24);
-        let tomorrow = now() + jiff::SignedDuration::from_hours(24);
+        let later_today = now() + jiff::SignedDuration::from_mins(1);
         let next_month = now() + jiff::SignedDuration::from_hours(24 * 30);
 
         assert_eq!(theme.due(Some(yesterday), false, &here()), theme.error());
-        assert_eq!(theme.due(Some(tomorrow), false, &here()), theme.warning());
+        assert_eq!(
+            theme.due(Some(later_today), false, &here()),
+            theme.warning()
+        );
         assert_eq!(theme.due(Some(next_month), false, &here()), theme.text());
         assert_eq!(theme.due(None, false, &here()), theme.muted());
 
@@ -394,5 +733,57 @@ mod tests {
         assert_eq!(theme.priority(2), theme.muted());
         assert_ne!(theme.priority(3), theme.muted());
         assert_ne!(theme.priority(5), theme.priority(4));
+    }
+
+    fn painted() -> impl Iterator<Item = (Mode, ColorSet)> {
+        [Mode::Light, Mode::Dark].into_iter().flat_map(|mode| {
+            [ColorSet::Blue, ColorSet::Green, ColorSet::Calm].map(|colors| (mode, colors))
+        })
+    }
+
+    #[test]
+    fn every_text_colour_reads_on_every_background_it_is_drawn_on() {
+        for (mode, colors) in painted() {
+            let theme = Theme::default().with_mode(mode).with_colors(colors);
+            let p = theme.palette();
+            let mut pairs = vec![(p.page, p.accent), (p.ink, p.field), (p.ink, p.panel)];
+            pairs.push((p.muted, p.panel));
+            for text in [p.ink, p.accent, p.muted, p.overdue, p.soon, p.ok] {
+                pairs.extend([(text, p.page), (text, p.surface)]);
+            }
+            for (text, on) in pairs {
+                let ratio = contrast(text.rgb, on.rgb);
+                assert!(
+                    ratio >= 4.5,
+                    "{mode:?} {colors:?}: {text:?} on {on:?} is {ratio:.1}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn strips_are_shaded_only_on_a_background_tui_do_paints() {
+        let theme = Theme::new(ColorDepth::TrueColor);
+        assert_eq!(theme.surface(), Style::new());
+        assert_eq!(theme.panel(), Style::new());
+        assert!(theme.with_mode(Mode::Dark).surface().bg.is_some());
+    }
+
+    #[test]
+    fn a_colour_set_survives_being_remembered_and_three_presses_come_back_round() {
+        for colors in [ColorSet::Blue, ColorSet::Green, ColorSet::Calm] {
+            assert_eq!(ColorSet::parse(colors.as_str()), colors);
+            assert_eq!(colors.next().next().next(), colors);
+        }
+        assert_eq!(ColorSet::parse("neon"), ColorSet::Blue);
+    }
+
+    #[test]
+    fn a_mode_survives_being_remembered_and_three_presses_come_back_round() {
+        for mode in [Mode::Terminal, Mode::Light, Mode::Dark] {
+            assert_eq!(Mode::parse(mode.as_str()), mode);
+            assert_eq!(mode.next().next().next(), mode);
+        }
+        assert_eq!(Mode::parse("sepia"), Mode::Terminal);
     }
 }

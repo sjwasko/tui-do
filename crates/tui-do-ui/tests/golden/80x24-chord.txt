@@ -1,24 +1,24 @@
-tui-do  Work › List  Table (soon)  Kanban (soon)                ⟳ synced 2m ago
-────────────────────────────────────────────────────────────────────────────────
- Title                              Project          Labels         Due
- !!!!! Fix the token refresh that … Work              urgent …      2 days ago
- !!! Ship the release               Work                            Tomorrow
- Renew the passport                 Home              backend       Sep 23
- A task with no date at all         Work                            —
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-4 tasks                                                                      g …
+ tui-do                           ! 1 overdue   ○ 1 this week   ✓ synced 2m ago
+┏ Work · 4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ by due date ┓
+┃ Pri Title                         Project         Labels                 Due ┃
+┃▌ Overdue 1                                                                   ┃
+┃ P5  Fix the token refresh that d… Work            ● urgent …      2 days ago ┃
+┃▌ This week 1                                                                 ┃
+┃ P3  Ship the release              Work                              Tomorrow ┃
+┃▌ Later 1                                                                     ┃
+┃     Renew the passport            Home            ● backend           Sep 23 ┃
+┃▌ No date 1                                                                   ┃
+┃     A task with no date at all    Work                                     — ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ TASKS  g …  g Jump to the top  p Go to a project  a Go to a label       ? help

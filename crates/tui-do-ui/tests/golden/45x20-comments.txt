@@ -1,20 +1,20 @@
-┌Comments — Fix the token refresh that drops┐
-│ alice · Yesterday 12:00 PM                │
-│ The vendor says the cookie is set by      │
-│ POST, not GET.                            │
-│                                           │
-│ You · Today 12:00 PM                      │
-│ a<b & that fixed it                       │
-│                                           │
-│                                           │
-│                                           │
-│                                           │
-│                                           │
-│                                           │
-│                                           │
-│                                           │
-│                                           │
-│                                           │
-│───────────────────────────────────────────│
-│> Enter:send  ↑↓:scroll  Esc:close         │
-└───────────────────────────────────────────┘
+┏ Comments — Fix the token refresh that dr… ┓
+┃ alice · Yesterday 12:00 PM                ┃
+┃ The vendor says the cookie is set by      ┃
+┃ POST, not GET.                            ┃
+┃                                           ┃
+┃ You · Today 12:00 PM                      ┃
+┃ a<b & that fixed it                       ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃───────────────────────────────────────────┃
+┃> Write a comment                          ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛

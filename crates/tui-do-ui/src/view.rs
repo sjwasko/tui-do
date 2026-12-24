@@ -8,13 +8,16 @@
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use ratatui::Frame;
+use tui_do_core::config::columns::Column;
 use tui_do_core::models::Task;
+use tui_do_core::store::{TaskOrder, TaskSort};
 
 use crate::assist::{Aside, QuickAddInput};
 use crate::geometry;
-use crate::keymap::{help_rows, HelpRow};
+use crate::groups::{DueGroup, DueGroups};
+use crate::keymap::{help_rows, Action, Binding, Context, HelpRow, KEYMAP};
 use crate::markdown;
 use crate::modal::{
     CommentsState, ConfirmLabelsState, DueState, EditField, EditState, KeysChangedState,
@@ -23,9 +26,10 @@ use crate::modal::{
 };
 use crate::model::{Focus, Level, Model, SyncStatus};
 use crate::query::Scope;
-use crate::rows::{self, InputWindow, MeasuredColumn, RowContext};
+use crate::rows::{self, InputWindow, MeasuredColumn};
 use crate::sidebar::{self, SidebarRow};
 use crate::theme::{self, Theme};
+use crate::update::row_context;
 
 /// Draw everything.
 pub fn view(model: &Model, frame: &mut Frame) {
@@ -34,8 +38,7 @@ pub fn view(model: &Model, frame: &mut Frame) {
     if let Some(area) = frames.sidebar {
         draw_sidebar(model, frame, area);
     }
-    // Inside the gutter: the width rows are measured at, in update as here.
-    list(model, frame, frames.list_text());
+    list(model, frame, &frames);
     if let Some(area) = frames.preview {
         preview(model, frame, area);
     }
@@ -46,101 +49,116 @@ pub fn view(model: &Model, frame: &mut Frame) {
     for modal in &model.modals {
         draw_modal(model, modal, frame);
     }
+    model.theme.paint(frame.buffer_mut());
 }
 
-/// Breadcrumb, view tabs and the sync indicator.
+/// The strip across the top: the build, what is due, and what sync is doing.
 ///
-/// Everything here is optional except the breadcrumb and the sync state. On a phone
-/// terminal — Termux at 45 columns is the case this was written against — the tabs and
-/// the brand are the first things to go, in that order, because "which list am I looking
-/// at" and "is it talking to the server" are the only two questions the header answers
-/// that the rest of the screen does not.
+/// Sync outranks the totals and the totals outrank the version, so that is the order they
+/// give way in when the terminal is narrow.
 fn header(model: &Model, frame: &mut Frame, area: Rect) {
     if area.height == 0 {
         return;
     }
     let theme = model.theme;
-    let right = sync_indicator(model);
-    // At least one column of gap, so the two halves never abut.
-    let room = area.width.saturating_sub(line_width(&right) + 1);
+    let brand = Span::styled(" tui-do", theme.accent().add_modifier(Modifier::BOLD));
+    let version = Span::styled(format!(" {}", model.version), theme.muted());
 
-    let brand = || {
-        vec![
-            Span::styled("tui-do", theme.accent().add_modifier(Modifier::BOLD)),
-            Span::styled("  ", theme.text()),
-        ]
-    };
-    let versioned = || {
-        let mut spans = brand();
-        if !model.version.is_empty() {
-            spans.insert(
-                1,
-                Span::styled(format!(" {}", model.version), theme.muted()),
-            );
-        }
-        spans
-    };
-    let crumb = || {
-        vec![Span::styled(
-            breadcrumb(model),
-            theme.text().add_modifier(Modifier::BOLD),
-        )]
-    };
-    // Only List is reachable today; Table and Kanban arrive with the views API, and the
-    // strip is here from the start so they land in a place rather than a redesign.
-    //
-    // "soon" is in the *text* rather than left to the dimming, because the dimming does not
-    // survive every terminal: `muted()` resolves to `Color::Reset` at `ColorDepth::None` --
-    // `NO_COLOR`, `TERM=dumb`, no `TERM` -- which is exactly what `text()` is. There the two
-    // unbuilt views rendered identically to the working one and read as tabs you could
-    // reach. There is deliberately no way to focus them: a tab stop whose only destination
-    // is a "coming soon" notice is navigation to a dead end, and this project's own verdict
-    // on that shape is written down under rule 2.
-    let tabs = || {
-        vec![
-            Span::styled(" › ", theme.muted()),
-            Span::styled("List", theme.text().add_modifier(Modifier::UNDERLINED)),
-            Span::styled("  Table (soon)  Kanban (soon)", theme.muted()),
-        ]
-    };
-
-    let mut left: Vec<Span<'static>> = [versioned(), crumb(), tabs()].concat();
-    if line_width(&left) > room {
-        left = [versioned(), crumb()].concat();
-    }
-    if line_width(&left) > room {
-        left = [brand(), crumb()].concat();
-    }
-    if line_width(&left) > room {
-        left = crumb();
-    }
-    let left = fit(left, room);
-
-    let padding = usize::from(
+    let mut left = vec![brand];
+    let mut right = sync_indicator(model);
+    let room = |left: &[Span<'_>], right: &[Span<'_>]| {
         area.width
-            .saturating_sub(line_width(&left) + line_width(&right)),
-    );
-    let mut spans = left;
-    spans.push(Span::raw(" ".repeat(padding)));
-    spans.extend(right);
-
-    frame.render_widget(
-        Paragraph::new(Line::from(spans)),
-        Rect { height: 1, ..area },
-    );
-    if area.height > 1 {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                "─".repeat(usize::from(area.width)),
-                theme.border(),
-            ))),
-            Rect {
-                y: area.y + 1,
-                height: 1,
-                ..area
-            },
-        );
+            .saturating_sub(line_width(left) + line_width(right) + 2)
+    };
+    let totals = due_totals(model);
+    if line_width(&totals) <= room(&left, &right) {
+        right.splice(0..0, totals);
     }
+    if !model.version.is_empty()
+        && line_width(std::slice::from_ref(&version)) <= room(&left, &right)
+    {
+        left.push(version);
+    }
+    strip(frame, area, left, right, theme);
+}
+
+/// How many open tasks, in every project, are overdue, due today and due this week.
+fn due_totals(model: &Model) -> Vec<Span<'static>> {
+    let theme = model.theme;
+    let counts = &model.data.counts;
+    let week = counts.due_soon - counts.overdue - counts.due_today;
+    let bold = Modifier::BOLD;
+    [
+        (counts.overdue, "!", "overdue", theme.error()),
+        (counts.due_today, "●", "today", theme.warning()),
+        (week, "○", "this week", theme.accent()),
+    ]
+    .into_iter()
+    .filter(|(count, ..)| *count > 0)
+    .map(|(count, mark, name, style)| {
+        Span::styled(
+            format!("{mark} {count} {name}   "),
+            style.add_modifier(bold),
+        )
+    })
+    .collect()
+}
+
+/// One full-width line on the strip's own shade, with `right` pushed to the far end.
+fn strip(
+    frame: &mut Frame,
+    area: Rect,
+    left: Vec<Span<'static>>,
+    right: Vec<Span<'static>>,
+    theme: Theme,
+) {
+    let left = fit(left, area.width.saturating_sub(line_width(&right) + 1));
+    let gap = area
+        .width
+        .saturating_sub(line_width(&left) + line_width(&right));
+    let mut spans = left;
+    spans.push(Span::raw(" ".repeat(usize::from(gap))));
+    spans.extend(right);
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(theme.surface()),
+        area,
+    );
+}
+
+/// A pane's box. The one being driven has a heavy border in the accent colour, so it can
+/// be told apart by shape as well as by colour.
+fn pane_box(
+    theme: Theme,
+    focused: bool,
+    area: Rect,
+    title: &str,
+    right: Vec<Span<'static>>,
+) -> Block<'static> {
+    // Two corners, and a space either side of the title.
+    let room = area.width.saturating_sub(4);
+    let aside = line_width(&right);
+    // The right-hand title is the one that gives way: the left says what this box is.
+    let aside_fits = aside > 0 && rows::display_width(title).min(12) + aside + 4 <= room;
+    let title_room = room.saturating_sub(if aside_fits { aside + 4 } else { 0 });
+    let title = Span::styled(
+        format!(" {} ", rows::truncate(title, title_room)),
+        theme.title(focused),
+    );
+    let mut block = Block::bordered()
+        .border_type(if focused {
+            BorderType::Thick
+        } else {
+            BorderType::Rounded
+        })
+        .border_style(theme.pane(focused))
+        .title(title);
+    if aside_fits {
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(right);
+        spans.push(Span::raw(" "));
+        block = block.title(Line::from(spans).right_aligned());
+    }
+    block
 }
 
 /// What the list is showing, in words.
@@ -164,7 +182,21 @@ fn breadcrumb(model: &Model) -> String {
     }
 }
 
-/// The right-hand end of the header: what sync is doing.
+/// What sync is doing, in the two or three words a box's border has room for.
+fn sync_mark(model: &Model) -> Span<'static> {
+    let theme = model.theme;
+    match (&model.status.sync, &model.status.last_sync) {
+        (SyncStatus::Working { .. }, _) => Span::styled("⟳ syncing", theme.accent()),
+        (SyncStatus::Failed { .. }, _) => Span::styled("⚠ offline", theme.error()),
+        (SyncStatus::Idle, Some(at)) => Span::styled(
+            format!("✓ {}", ago(model.now.duration_since(at))),
+            theme.muted(),
+        ),
+        (SyncStatus::Idle, None) => Span::styled("not synced", theme.muted()),
+    }
+}
+
+/// What sync is doing, in full.
 fn sync_indicator(model: &Model) -> Vec<Span<'static>> {
     let theme = model.theme;
     match &model.status.sync {
@@ -177,8 +209,8 @@ fn sync_indicator(model: &Model) -> Vec<Span<'static>> {
         )],
         SyncStatus::Idle => {
             let text = match &model.status.last_sync {
-                Some(at) => format!("⟳ synced {} ", ago(model.now.duration_since(at))),
-                None => "⟳ not synced yet ".to_string(),
+                Some(at) => format!("✓ synced {} ", ago(model.now.duration_since(at))),
+                None => "not synced yet ".to_string(),
             };
             vec![Span::styled(text, theme.muted())]
         }
@@ -199,11 +231,8 @@ fn ago(elapsed: jiff::SignedDuration) -> String {
 fn draw_sidebar(model: &Model, frame: &mut Frame, area: Rect) {
     let theme = model.theme;
     let focused = model.focus == Focus::Sidebar;
-    let block = Block::new()
-        .borders(Borders::RIGHT)
-        .border_style(theme.pane(focused));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    frame.render_widget(pane_box(theme, focused, area, "Lists", Vec::new()), area);
+    let inner = geometry::inside(area);
 
     let all = sidebar::rows(&model.data.projects, &model.data.counts, &model.sidebar);
     let lines: Vec<Line<'static>> = all
@@ -218,7 +247,7 @@ fn draw_sidebar(model: &Model, frame: &mut Frame, area: Rect) {
 fn sidebar_line(row: &SidebarRow, model: &Model, focused: bool, width: u16) -> Line<'static> {
     let theme = model.theme;
     match row {
-        SidebarRow::Heading(text) => Line::from(Span::styled((*text).to_string(), theme.heading())),
+        SidebarRow::Heading(text) => Line::from(Span::styled(format!(" {text}"), theme.heading())),
         SidebarRow::Target {
             target,
             title,
@@ -278,46 +307,45 @@ fn sidebar_line(row: &SidebarRow, model: &Model, focused: bool, width: u16) -> L
     }
 }
 
-/// The task list: column headings, then rows.
-fn list(model: &Model, frame: &mut Frame, area: Rect) {
+/// The task list: a box holding column headings, then rows under due-date headings.
+fn list(model: &Model, frame: &mut Frame, frames: &geometry::Frames) {
     let theme = model.theme;
-    if area.height == 0 || area.width == 0 {
-        return;
-    }
-    let columns = rows::measure(model.layout(), area.width);
-
-    // The list sits between the other two panes and owns no border of its own, so its
-    // column headings are where it says whether it is the pane being driven.
-    let heading_style = if model.focus == Focus::List {
-        theme.pane(true).add_modifier(Modifier::BOLD)
+    let focused = model.focus == Focus::List;
+    let more = if model.data.truncated { "+" } else { "" };
+    let title = format!("{} · {}{more}", breadcrumb(model), model.data.tasks.len());
+    let aside = if frames.compact() {
+        // No strip above to say it, so the box does.
+        vec![sync_mark(model)]
     } else {
-        theme.heading()
+        vec![Span::styled(sorted_by(model), theme.muted())]
     };
-    let heading = Line::from(interleave(
-        columns
-            .iter()
-            .map(|column| {
-                Span::styled(
-                    pad(&rows::truncate(&column.heading, column.width), column.width),
-                    heading_style,
-                )
-            })
-            .collect(),
-    ));
-    frame.render_widget(Paragraph::new(heading), Rect { height: 1, ..area });
+    frame.render_widget(
+        pane_box(theme, focused, frames.list, &title, aside),
+        frames.list,
+    );
 
-    let body = Rect {
-        y: area.y + 1,
-        height: area.height.saturating_sub(1),
-        ..area
-    };
+    let columns = rows::measure(model.layout(), frames.list_text_width());
+    let heading = frames.list_heading();
+    if heading.height > 0 {
+        let cells = columns.iter().enumerate().map(|(index, column)| {
+            let text = rows::truncate(&column.heading, column.width);
+            let cell = vec![Span::styled(text, theme.heading())];
+            align(cell, column, index + 1 == columns.len())
+        });
+        let line = bar(interleave(cells.collect()), heading.width, theme.panel());
+        frame.render_widget(Paragraph::new(line), heading);
+    }
+
+    let body = frames.list_body();
     if body.height == 0 {
         return;
     }
-
     if let Some(message) = empty_message(model) {
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(message, theme.muted()))),
+            Paragraph::new(Line::from(Span::styled(
+                format!(" {message}"),
+                theme.muted(),
+            ))),
             body,
         );
         return;
@@ -333,25 +361,22 @@ fn list(model: &Model, frame: &mut Frame, area: Rect) {
         .take(usize::from(body.height))
         .cloned()
         .collect();
-    let rendered = rows::render(
-        &window,
-        &columns,
-        RowContext {
-            projects: &model.data.projects,
-            theme,
-            now: &model.now,
-        },
-    );
+    let context = row_context(model);
+    let rendered = rows::render(&window, &columns, context);
 
-    let focused = model.focus == Focus::List;
     let mut lines: Vec<Line<'static>> = Vec::new();
-    for row in &rendered {
+    for (index, (task, row)) in window.iter().zip(&rendered).enumerate() {
+        let above = index.checked_sub(1).and_then(|above| window.get(above));
+        if context.headed(above, task) {
+            lines.push(group_heading(model, task, body.width));
+        }
         let selected = model.list.selected == Some(row.task);
-        for mut line in row_lines(row, &columns) {
-            if selected {
-                line = line.style(theme.selected(focused));
-            }
-            lines.push(line);
+        for spans in row_lines(row, &columns) {
+            lines.push(if selected {
+                highlight(spans, body.width, theme.selected(focused))
+            } else {
+                bar(spans, body.width, Style::new())
+            });
         }
         if lines.len() >= usize::from(body.height) {
             break;
@@ -359,6 +384,84 @@ fn list(model: &Model, frame: &mut Frame, area: Rect) {
     }
     lines.truncate(usize::from(body.height));
     frame.render_widget(Paragraph::new(lines), body);
+}
+
+/// The heading over a run of tasks due in the same stretch: a mark, its name, how many.
+fn group_heading(model: &Model, task: &Task, width: u16) -> Line<'static> {
+    let theme = model.theme;
+    let groups = DueGroups::new(&model.now);
+    let group = groups.of(task.due_date.get());
+    let count = model
+        .data
+        .tasks
+        .iter()
+        .filter(|task| groups.of(task.due_date.get()) == group)
+        .count();
+    let (name, style) = match group {
+        // Finished tasks are in the list too, and a finished task is not overdue.
+        DueGroup::Overdue if model.query.include_done => ("Earlier", theme.heading()),
+        DueGroup::Overdue => ("Overdue", theme.group(group)),
+        DueGroup::Today => ("Today", theme.group(group)),
+        DueGroup::Week => ("This week", theme.group(group)),
+        DueGroup::Later => ("Later", theme.group(group)),
+        DueGroup::None => ("No date", theme.group(group)),
+    };
+    let mut line = bar(
+        vec![
+            Span::styled(format!(" {name}"), style),
+            Span::styled(format!(" {count}"), theme.muted()),
+        ],
+        width,
+        theme.surface(),
+    );
+    if let Some(edge) = line.spans.first_mut() {
+        *edge = Span::styled("▌", style);
+    }
+    line
+}
+
+/// What the list is sorted by, for the corner of its box.
+fn sorted_by(model: &Model) -> String {
+    let sort = if model.query.scope == Scope::DueSoon {
+        TaskSort::default()
+    } else {
+        model.query.sort
+    };
+    let name = match sort.order {
+        TaskOrder::DueDate => "due date",
+        TaskOrder::Priority => "priority",
+        TaskOrder::Title => "title",
+        TaskOrder::Position => "position",
+        TaskOrder::StartDate => "start date",
+        TaskOrder::Created => "created",
+        TaskOrder::Updated => "updated",
+        TaskOrder::Status => "status",
+        TaskOrder::PercentDone => "progress",
+        TaskOrder::Id => "ID",
+    };
+    let order = if sort.descending { ", reversed" } else { "" };
+    format!("by {name}{order}")
+}
+
+/// A line inset by one column and filled out to `width`, on `style`.
+fn bar(spans: Vec<Span<'static>>, width: u16, style: Style) -> Line<'static> {
+    let used = line_width(&spans) + 1;
+    let mut all = vec![Span::raw(" ")];
+    all.extend(spans);
+    all.push(Span::raw(
+        " ".repeat(usize::from(width.saturating_sub(used))),
+    ));
+    Line::from(all).style(style)
+}
+
+/// A selected line: every span takes the one style, keeping only a finished task's strike.
+fn highlight(spans: Vec<Span<'static>>, width: u16, style: Style) -> Line<'static> {
+    let mut line = bar(spans, width, style);
+    for span in &mut line.spans {
+        let struck = span.style.add_modifier & Modifier::CROSSED_OUT;
+        span.style = style.add_modifier(struck);
+    }
+    line
 }
 
 /// What to say when there is nothing to draw.
@@ -383,43 +486,41 @@ fn empty_message(model: &Model) -> Option<String> {
 }
 
 /// One row's worth of lines, cells laid side by side.
-fn row_lines(row: &rows::RenderedRow, columns: &[MeasuredColumn]) -> Vec<Line<'static>> {
+fn row_lines(row: &rows::RenderedRow, columns: &[MeasuredColumn]) -> Vec<Vec<Span<'static>>> {
     (0..row.height)
         .map(|index| {
-            let spans: Vec<Vec<Span<'static>>> = columns
-                .iter()
-                .enumerate()
-                .map(|(column_index, column)| {
-                    let mut cell = row
-                        .cells
-                        .get(column_index)
-                        .and_then(|lines| lines.get(usize::from(index)))
-                        .cloned()
-                        .unwrap_or_default()
-                        .spans;
-                    let used: u16 = cell
-                        .iter()
-                        .map(|span| rows::display_width(&span.content))
-                        .sum();
-                    if used < column.width {
-                        cell.push(Span::raw(" ".repeat(usize::from(column.width - used))));
-                    }
-                    cell
-                })
-                .collect();
-            Line::from(interleave_all(spans))
+            let cells = columns.iter().enumerate().map(|(at, column)| {
+                let cell = row
+                    .cells
+                    .get(at)
+                    .and_then(|lines| lines.get(usize::from(index)))
+                    .cloned()
+                    .unwrap_or_default()
+                    .spans;
+                align(cell, column, at + 1 == columns.len())
+            });
+            interleave(cells.collect())
         })
         .collect()
+}
+
+/// Pad a cell to its column. A due date in the last column sits against the right edge.
+fn align(mut cell: Vec<Span<'static>>, column: &MeasuredColumn, last: bool) -> Vec<Span<'static>> {
+    let gap = usize::from(column.width.saturating_sub(line_width(&cell)));
+    let gap = Span::raw(" ".repeat(gap));
+    if last && column.column == Column::DueDate {
+        cell.insert(0, gap);
+    } else {
+        cell.push(gap);
+    }
+    cell
 }
 
 /// The selected task, in more detail than a row can hold.
 fn preview(model: &Model, frame: &mut Frame, area: Rect) {
     let theme = model.theme;
-    let block = Block::new()
-        .borders(Borders::LEFT)
-        .border_style(theme.pane(model.focus == Focus::Preview));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let focused = model.focus == Focus::Preview;
+    let inner = geometry::inside(area);
 
     let Some(task) = model.selected_task() else {
         return;
@@ -431,19 +532,40 @@ fn preview(model: &Model, frame: &mut Frame, area: Rect) {
     let height = usize::from(inner.height);
     let wanted = usize::from(model.list.preview_scroll);
     let budget = if wanted == 0 { height } else { usize::MAX };
-    let lines = preview_lines(model, task, inner, budget);
+    let (lines, comments) = preview_lines(model, task, inner, budget);
     let scroll = wanted.min(lines.len().saturating_sub(height));
+
+    // The project gives way before the identifier, which is the half people quote.
+    let id = task.display_identifier();
+    let title = match model.project(task.project_id) {
+        Some(project) => {
+            let room = area.width.saturating_sub(rows::display_width(&id) + 7);
+            format!("{} · {id}", rows::truncate(&project.title, room))
+        }
+        None => id,
+    };
+    frame.render_widget(pane_box(theme, focused, area, &title, Vec::new()), area);
     let scrolled: Vec<Line<'static>> = lines.into_iter().skip(scroll).collect();
     frame.render_widget(Paragraph::new(scrolled), inner);
+
+    // The rule over the comments runs into the border on both sides.
+    let row = comments.and_then(|at| at.checked_sub(scroll));
+    if let Some(row) = row.filter(|row| *row < height) {
+        let y = inner.y + u16::try_from(row).unwrap_or(0);
+        let ends = if focused {
+            ("┠", "┨")
+        } else {
+            ("├", "┤")
+        };
+        let buffer = frame.buffer_mut();
+        buffer.set_string(area.x, y, ends.0, theme.pane(focused));
+        buffer.set_string(inner.right(), y, ends.1, theme.pane(focused));
+    }
 }
 
-/// Where the preview's content is drawn: the pane less its left border.
+/// Where the preview's content is drawn: the pane less its border.
 fn preview_inner(model: &Model) -> Option<Rect> {
-    model.frames().preview.map(|area| Rect {
-        x: area.x.saturating_add(1),
-        width: area.width.saturating_sub(1),
-        ..area
-    })
+    model.frames().preview.map(geometry::inside)
 }
 
 /// The furthest the preview can scroll: its last line at the bottom of the pane.
@@ -455,14 +577,20 @@ pub(crate) fn preview_max_scroll(model: &Model) -> u16 {
     let (Some(task), Some(inner)) = (model.selected_task(), preview_inner(model)) else {
         return 0;
     };
-    let total = preview_lines(model, task, inner, usize::MAX).len();
+    let total = preview_lines(model, task, inner, usize::MAX).0.len();
     u16::try_from(total.saturating_sub(usize::from(inner.height))).unwrap_or(u16::MAX)
 }
 
-/// Every line the preview shows for `task`, up to `budget` of them.
-fn preview_lines(model: &Model, task: &Task, inner: Rect, budget: usize) -> Vec<Line<'static>> {
+/// Every line the preview shows for `task`, up to `budget` of them, and which one is the
+/// rule over its comments.
+fn preview_lines(
+    model: &Model,
+    task: &Task,
+    inner: Rect,
+    budget: usize,
+) -> (Vec<Line<'static>>, Option<usize>) {
     let theme = model.theme;
-    let width = inner.width.saturating_sub(1);
+    let width = inner.width.saturating_sub(2);
     let mut lines: Vec<Line<'static>> = Vec::new();
     for line in rows::wrap(&task.title, width, 3) {
         lines.push(Line::from(Span::styled(
@@ -470,39 +598,38 @@ fn preview_lines(model: &Model, task: &Task, inner: Rect, budget: usize) -> Vec<
             theme.text().add_modifier(Modifier::BOLD),
         )));
     }
-    lines.push(Line::from(Span::styled(
-        format!(" {}", "─".repeat(usize::from(width))),
-        theme.border(),
-    )));
+    lines.push(Line::default());
 
     let project = model
         .project(task.project_id)
         .map_or_else(String::new, |project| project.title.clone());
-    lines.push(field(" Project", &project, theme));
-    lines.push(field(" ID", &task.display_identifier(), theme));
+    lines.push(field(" Project", &project, theme.text(), theme));
     lines.push(field(
         " Due",
         &rows::relative_date(task.due_date.get(), &model.now),
+        theme.due(task.due_date.get(), task.done, &model.now),
         theme,
     ));
     if let Some(start) = task.start_date.get() {
         let start = rows::relative_date(Some(start), &model.now);
-        lines.push(field(" Start", &start, theme));
+        lines.push(field(" Start", &start, theme.text(), theme));
     }
     if task.has_priority() {
         lines.push(Line::from(vec![
             Span::styled(format!(" {:<9}", "Priority"), theme.muted()),
-            Span::styled(format!("P{}", task.priority), theme.priority(task.priority)),
+            Span::styled(
+                format!(
+                    "P{} · {}",
+                    task.priority,
+                    rows::priority_name(task.priority)
+                ),
+                theme.priority(task.priority),
+            ),
         ]));
     }
     if !task.labels.is_empty() {
         let mut spans = vec![Span::styled(format!(" {:<9}", "Labels"), theme.muted())];
-        for label in &task.labels {
-            spans.push(Span::styled(
-                format!(" {} ", label.title),
-                theme.label(&label.hex_color),
-            ));
-        }
+        spans.extend(rows::label_spans(task, width.saturating_sub(10), theme));
         lines.push(Line::from(spans));
     }
     if !task.assignees.is_empty() {
@@ -511,7 +638,7 @@ fn preview_lines(model: &Model, task: &Task, inner: Rect, budget: usize) -> Vec<
             .iter()
             .map(|user| user.display_name().to_string())
             .collect();
-        lines.push(field(" Assignees", &names.join(", "), theme));
+        lines.push(field(" Assignees", &names.join(", "), theme.text(), theme));
     }
 
     // Rendered rather than stripped: `markdown::render` answers with styled, wrapped
@@ -535,15 +662,24 @@ fn preview_lines(model: &Model, task: &Task, inner: Rect, budget: usize) -> Vec<
             lines.push(Line::from(spans));
         }
     }
+    let mut rule = None;
     if !task.comments.is_empty() && lines.len() < budget {
         lines.push(Line::default());
-        lines.push(Line::from(Span::styled(
-            format!(" Comments ({})", task.comments.len()),
-            theme.heading(),
-        )));
+        rule = Some(lines.len());
+        let title = format!(" Comments · {} ", task.comments.len());
+        let used = rows::display_width(&title) + 1 + 7 + 1;
+        let gap = usize::from(inner.width.saturating_sub(used));
+        lines.push(Line::from(vec![
+            Span::styled("─", theme.border()),
+            Span::styled(title, theme.title(false)),
+            Span::styled("─".repeat(gap), theme.border()),
+            Span::styled(" c ", theme.accent()),
+            Span::styled("add ", theme.muted()),
+            Span::styled("─", theme.border()),
+        ]));
         lines.extend(comment_lines(model, task, width));
     }
-    lines
+    (lines, rule)
 }
 
 /// A task's comments, oldest first, inset by one column: who, when, then what they said.
@@ -647,7 +783,7 @@ fn comments_body(model: &Model, state: &CommentsState, frame: &mut Frame, inner:
     let typed = if state.input.value().is_empty() {
         Line::from(vec![
             Span::styled("> ", theme.accent()),
-            Span::styled("Enter:send  ↑↓:scroll  Esc:close", theme.muted()),
+            Span::styled("Write a comment", theme.muted()),
         ])
     } else {
         input_line(&field, theme)
@@ -662,10 +798,10 @@ fn comments_body(model: &Model, state: &CommentsState, frame: &mut Frame, inner:
     set_caret(frame, inner, inner.x + 2 + field.caret_x, foot.y + 1);
 }
 
-fn field(name: &str, value: &str, theme: Theme) -> Line<'static> {
+fn field(name: &str, value: &str, style: Style, theme: Theme) -> Line<'static> {
     Line::from(vec![
         Span::styled(format!("{name:<10}"), theme.muted()),
-        Span::styled(value.to_string(), theme.text()),
+        Span::styled(value.to_string(), style),
     ])
 }
 
@@ -688,10 +824,11 @@ const TOAST_MAX_ROWS: u16 = 3;
 ///
 /// The column headings and at least one task row are always left visible, so the message
 /// cannot swallow the pane it is reporting on.
-fn toast_area(status: Rect) -> Rect {
+fn toast_area(model: &Model, status: Rect) -> Rect {
+    // The body's first two rows are a date heading and the task under it.
     let headroom = status
         .y
-        .saturating_sub(geometry::HEADER_HEIGHT + geometry::LIST_HEADING_HEIGHT + 1);
+        .saturating_sub(model.frames().list_body().y + 1 + u16::from(model.groups().is_some()));
     let height = TOAST_MAX_ROWS.min(status.height.saturating_add(headroom));
     Rect {
         y: status.bottom().saturating_sub(height),
@@ -700,7 +837,8 @@ fn toast_area(status: Rect) -> Rect {
     }
 }
 
-/// Counts, queued changes and the key hints.
+/// The strip across the bottom: where the keyboard is, anything about the list that is not
+/// plain from looking at it, and the keys that work here.
 fn status(model: &Model, frame: &mut Frame, area: Rect) {
     let theme = model.theme;
     if area.height == 0 {
@@ -715,18 +853,16 @@ fn status(model: &Model, frame: &mut Frame, area: Rect) {
             Level::Warning => theme.warning(),
             Level::Error => theme.error(),
         };
-        let rect = toast_area(area);
+        let rect = toast_area(model, area);
         let lines = rows::wrap(&toast.text, rect.width, rect.height);
+        // Only as tall as the message actually needs. `wrap` never answers with more
+        // lines than it was allowed, so this only ever shrinks the rectangle.
+        let height = u16::try_from(lines.len())
+            .unwrap_or(1)
+            .clamp(1, rect.height.max(1));
         let rect = Rect {
-            // Only as tall as the message actually needs. `wrap` never answers with more
-            // lines than it was allowed, so this only ever shrinks the rectangle.
-            height: u16::try_from(lines.len())
-                .unwrap_or(1)
-                .clamp(1, rect.height),
-            ..rect
-        };
-        let rect = Rect {
-            y: area.bottom().saturating_sub(rect.height),
+            y: area.bottom().saturating_sub(height),
+            height,
             ..rect
         };
         // The rows above the status line belong to the list, which drew first.
@@ -737,70 +873,163 @@ fn status(model: &Model, frame: &mut Frame, area: Rect) {
                     .into_iter()
                     .map(|line| Line::from(Span::styled(line, style)))
                     .collect::<Vec<_>>(),
-            ),
+            )
+            .style(theme.surface()),
             rect,
         );
         return;
     }
 
-    let left = match &model.status.toast {
-        Some(_) => Vec::new(),
-        None => {
-            let mut spans = vec![Span::styled(
-                format!("{} tasks", model.data.tasks.len()),
-                theme.muted(),
-            )];
-            if model.data.truncated {
-                spans.push(Span::styled(" (list capped)", theme.warning()));
-            }
-            if model.status.queued > 0 {
-                spans.push(Span::styled(
-                    format!(" · {} queued", model.status.queued),
-                    theme.warning(),
-                ));
-                // "3 queued" while the server is refusing all three reads as progress. It
-                // is not, and the count alone never goes down to say so.
-                if model.status.failing > 0 {
-                    spans.push(Span::styled(
-                        format!(" ({} failing)", model.status.failing),
-                        theme.error(),
-                    ));
-                }
-            }
-            if model.query.search.is_some() {
-                spans.push(Span::styled(" · filtered", theme.accent()));
-            }
-            spans
-        }
+    let modal = model.modals.last();
+    let chip = modal.map_or(
+        match model.focus {
+            Focus::Sidebar => "LISTS",
+            Focus::List => "TASKS",
+            Focus::Preview => "DETAILS",
+        },
+        Modal::chip,
+    );
+    let mut left = vec![
+        Span::styled(format!(" {chip} "), theme.selected(true)),
+        Span::raw(" "),
+    ];
+    let right = if modal.is_some() {
+        Vec::new()
+    } else {
+        vec![
+            Span::styled(
+                keys_for(Action::Help),
+                theme.accent().add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" help ", theme.muted()),
+        ]
     };
-
-    let hint = if !model.pending.is_empty() {
+    if !model.pending.is_empty() {
         // A chord in flight is visible, so a half-pressed `g` is never a mystery.
-        model
-            .pending
+        let keys: Vec<String> = model.pending.iter().map(ToString::to_string).collect();
+        left.push(Span::styled(
+            format!("{} …", keys.join(" ")),
+            theme.accent().add_modifier(Modifier::BOLD),
+        ));
+        left.push(Span::raw("  "));
+    } else if modal.is_none() {
+        for note in list_notes(model) {
+            left.extend([note, Span::raw("  ")]);
+        }
+    }
+    let room = area.width.saturating_sub(line_width(&right) + 1);
+    for (key, does) in hints(model) {
+        let hint = [
+            Span::styled(key, theme.accent().add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" {does}  "), theme.muted()),
+        ];
+        // Whole hints only: half of one teaches nothing.
+        if line_width(&left) + line_width(&hint) > room {
+            break;
+        }
+        left.extend(hint);
+    }
+    strip(frame, area, left, right, theme);
+}
+
+/// What the footer has to say about the list before it says which keys work.
+fn list_notes(model: &Model) -> Vec<Span<'static>> {
+    let theme = model.theme;
+    let mut notes = Vec::new();
+    if model.data.truncated {
+        notes.push(Span::styled("list capped", theme.warning()));
+    }
+    if model.status.failing > 0 {
+        // "3 queued" while the server is refusing all three reads as progress. It is not,
+        // and the count alone never goes down to say so.
+        notes.push(Span::styled(
+            format!(
+                "{} queued ({} failing)",
+                model.status.queued, model.status.failing
+            ),
+            theme.error(),
+        ));
+    } else if model.status.queued > 0 {
+        notes.push(Span::styled(
+            format!("{} queued", model.status.queued),
+            theme.warning(),
+        ));
+    }
+    if model.query.search.is_some() {
+        notes.push(Span::styled("filtered", theme.accent()));
+    }
+    notes
+}
+
+/// The keys worth naming here, most useful first.
+fn hints(model: &Model) -> Vec<(String, &'static str)> {
+    if let Some(modal) = model.modals.last() {
+        return modal
+            .keys()
             .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(" ")
-            + " …"
-    } else if model.query.search.is_some() {
+            .map(|(key, does)| ((*key).to_string(), *does))
+            .collect();
+    }
+    if !model.pending.is_empty() {
+        // Part way through a chord, the useful keys are the ones that finish it.
+        let context = model.context();
+        return KEYMAP
+            .iter()
+            .filter(|binding| binding.context == Context::Global || binding.context == context)
+            .flat_map(|binding| binding.keys.iter().map(move |chord| (chord, binding.doc)))
+            .filter_map(|(chord, doc)| {
+                let rest = chord.strip_prefix(model.pending.as_slice())?;
+                let keys: Vec<String> = rest.iter().map(ToString::to_string).collect();
+                Some((keys.join(" "), doc))
+            })
+            .collect();
+    }
+    let mut actions: Vec<(Action, &'static str)> = Vec::new();
+    if model.query.search.is_some() {
         // The way out of a narrowed view belongs where the user looks for it, which is
         // not the help modal.
-        "Esc:clear filter  ?:help  q:quit".to_string()
-    } else {
-        "?:help  /:search  g:go  q:quit".to_string()
-    };
-    let right = vec![Span::styled(hint, theme.muted())];
-    // The hints are fixed and the message is not, so the message is what gives way.
-    let left = fit(left, area.width.saturating_sub(line_width(&right) + 1));
-    let padding = usize::from(
-        area.width
-            .saturating_sub(line_width(&left) + line_width(&right)),
-    );
-    let mut spans = left;
-    spans.push(Span::raw(" ".repeat(padding)));
-    spans.extend(right);
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+        actions.push((Action::Back, "clear filter"));
+    }
+    actions.extend_from_slice(match model.focus {
+        Focus::List => &[
+            (Action::AddTask, "add"),
+            (Action::EditTask, "edit"),
+            (Action::ToggleDone, "done"),
+            (Action::SetDue, "due"),
+            (Action::Comments, "comments"),
+            (Action::Search, "search"),
+            (Action::NextMode, "light/dark"),
+            (Action::NextColors, "colors"),
+            (Action::Quit, "quit"),
+        ],
+        Focus::Sidebar => &[
+            (Action::FocusNext, "tasks"),
+            (Action::CollapseOrParent, "fold"),
+            (Action::GotoProject, "go to list"),
+            (Action::AddTask, "add"),
+            (Action::Search, "search"),
+            (Action::Quit, "quit"),
+        ],
+        Focus::Preview => &[
+            (Action::MoveDown, "scroll"),
+            (Action::EditTask, "edit"),
+            (Action::Comments, "comments"),
+            (Action::OpenUrl, "open link"),
+            (Action::Quit, "quit"),
+        ],
+    });
+    actions
+        .into_iter()
+        .map(|(action, does)| (keys_for(action), does))
+        .collect()
+}
+
+/// The first key that does `action`, read from the keymap so a hint cannot be out of date.
+fn keys_for(action: Action) -> String {
+    KEYMAP
+        .iter()
+        .find(|binding| binding.action == action)
+        .map_or_else(String::new, Binding::first_keys)
 }
 
 /// Draw one modal over whatever is underneath.
@@ -865,9 +1094,9 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
         // notice does not clip the one screen it has to be read on.
         Modal::KeysChanged(_) => (45, KeysChangedState::moves().len() as u16 + 10),
         // One line per field, the description given room to be a description, plus the
-        // border and the hint. Sized to its content for the same reason the help modal
+        // border. Sized to its content for the same reason the help modal
         // is: a fixed height is how a row goes missing.
-        Modal::Edit(_) => (72, EditField::ALL.len() as u16 + EDIT_DESCRIPTION_LINES + 3),
+        Modal::Edit(_) => (72, EditField::ALL.len() as u16 + EDIT_DESCRIPTION_LINES + 1),
     };
     let area = centered(frame.area(), width, height);
     let truncated = help.is_some_and(|layout| area.height < layout.height);
@@ -885,7 +1114,7 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
     } else {
         name
     };
-    let block = Block::bordered().border_style(theme.accent()).title(title);
+    let block = pane_box(theme, true, area, &title, Vec::new());
     let inner = block.inner(area);
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
@@ -1291,11 +1520,11 @@ fn labels_body(state: &LabelsState, frame: &mut Frame, area: Rect, theme: Theme)
         } else {
             "[ ] "
         };
-        let room = area.width.saturating_sub(5);
-        lines.push(Line::from(vec![
-            Span::styled(format!(" {tick}"), style),
-            Span::styled(rows::truncate(&label.title, room), style),
-        ]));
+        let title = rows::truncate(&label.title, area.width.saturating_sub(5));
+        lines.push(Line::from(Span::styled(
+            pad(&format!(" {tick}{title}"), area.width),
+            style,
+        )));
     }
     if state.matches.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -1410,12 +1639,20 @@ fn label_edit_body(state: &LabelEditState, frame: &mut Frame, area: Rect, theme:
         } else {
             rows::truncate(input.value(), room)
         };
-        let mut spans = vec![name, Span::styled(shown, value_style(theme, focused))];
+        // The colour's field stops short, so what it looks like can be shown beside it.
+        let room = room.min(if field == LabelField::Colour {
+            24
+        } else {
+            room
+        });
+        let [text, rest] = value_spans(theme, focused, shown, room);
+        let mut spans = vec![name, text, rest];
         if field == LabelField::Colour && state.colour_is_valid() {
             spans.push(Span::raw("  "));
+            spans.push(Span::styled("● ", theme.label(state.colour())));
             spans.push(Span::styled(
-                format!(" {} ", rows::truncate(state.typed_title(), 20)),
-                theme.label(state.colour()),
+                rows::truncate(state.typed_title(), 20),
+                theme.muted(),
             ));
         }
         lines.push(Line::from(spans));
@@ -1544,15 +1781,15 @@ fn edit_body(state: &EditState, frame: &mut Frame, area: Rect, theme: Theme) {
                 } else {
                     Span::raw(" ".repeat(usize::from(GUTTER)))
                 };
-                lines.push(Line::from(vec![
-                    gutter,
-                    Span::styled(text.clone(), value_style(theme, focused)),
-                ]));
+                let [first, rest] = value_spans(theme, focused, text.clone(), width);
+                lines.push(Line::from(vec![gutter, first, rest]));
             }
             // Keep the box a constant height whatever the description holds, so the
             // fields below it do not move as the user types.
             for _ in wrapped.len()..usize::from(EDIT_DESCRIPTION_LINES) {
-                lines.push(Line::default());
+                let [_, rest] = value_spans(theme, focused, String::new(), width);
+                let gutter = Span::raw(" ".repeat(usize::from(GUTTER)));
+                lines.push(Line::from(vec![gutter, rest]));
             }
         } else {
             // The focused field scrolls to keep its caret in view (BUG-32); the others
@@ -1567,12 +1804,15 @@ fn edit_body(state: &EditState, frame: &mut Frame, area: Rect, theme: Theme) {
             } else {
                 rows::truncate(input.value(), width)
             };
-            let text = if shown.is_empty() && !focused {
-                Span::styled("—".to_string(), theme.muted())
+            let [mut text, rest] = if shown.is_empty() && !focused {
+                value_spans(theme, focused, "—".to_string(), width)
             } else {
-                Span::styled(shown, value_style(theme, focused))
+                value_spans(theme, focused, shown.clone(), width)
             };
-            lines.push(Line::from(vec![label, text]));
+            if shown.is_empty() && !focused {
+                text.style = text.style.patch(theme.muted());
+            }
+            lines.push(Line::from(vec![label, text, rest]));
         }
         if focused {
             focused_rows = first_row..lines.len();
@@ -1610,13 +1850,15 @@ fn edit_scroll(focused: std::ops::Range<usize>, caret: Option<usize>, height: us
     offset
 }
 
-/// A form value, marked while its field has the keyboard.
-fn value_style(theme: Theme, focused: bool) -> Style {
-    if focused {
-        theme.text().add_modifier(Modifier::UNDERLINED)
-    } else {
-        theme.text()
-    }
+/// A form value filled out to `width`, marked while its field has the keyboard.
+fn value_spans(theme: Theme, focused: bool, text: String, width: u16) -> [Span<'static>; 2] {
+    let gap = usize::from(width.saturating_sub(rows::display_width(&text)));
+    let style = theme.field(focused);
+    [
+        Span::styled(text, style),
+        // Shaded with the value, but never underlined: that marks what was typed.
+        Span::styled(" ".repeat(gap), style.remove_modifier(Modifier::UNDERLINED)),
+    ]
 }
 
 /// The quick-add prompt, with what the parser made of it shown as it is typed.
@@ -1763,7 +2005,10 @@ fn prompt_line(
     spans.push(Span::raw(" ".repeat(padding)));
     spans.extend(right);
     frame.render_widget(Clear, area);
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(theme.surface()),
+        area,
+    );
     place_cursor(frame, area, prefix, &field);
 }
 
@@ -1895,11 +2140,7 @@ fn line_width(spans: &[Span<'_>]) -> u16 {
 }
 
 /// Join cells with a single space between them.
-fn interleave(spans: Vec<Span<'static>>) -> Vec<Span<'static>> {
-    interleave_all(spans.into_iter().map(|span| vec![span]).collect())
-}
-
-fn interleave_all(cells: Vec<Vec<Span<'static>>>) -> Vec<Span<'static>> {
+fn interleave(cells: Vec<Vec<Span<'static>>>) -> Vec<Span<'static>> {
     let mut out: Vec<Span<'static>> = Vec::new();
     for (index, cell) in cells.into_iter().enumerate() {
         if index > 0 {

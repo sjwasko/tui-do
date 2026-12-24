@@ -21,6 +21,7 @@ use tui_do_core::store::{ProjectCounts, TaskCount};
 use tui_do_core::Config;
 use tui_do_ui::model::{Focus, PaneState, SyncStatus, Toast};
 use tui_do_ui::query::Scope;
+use tui_do_ui::theme::{ColorDepth, Mode, Theme};
 use tui_do_ui::update::{reload_everything, update};
 use tui_do_ui::{view, Model, Msg};
 
@@ -134,6 +135,7 @@ fn fixture(size: (u16, u16)) -> Model {
             favorites: TaskCount { open: 2, done: 0 },
             due_soon: 2,
             overdue: 1,
+            due_today: 0,
         }),
     );
     model.status.last_sync = Some(here() - jiff::SignedDuration::from_mins(2));
@@ -378,9 +380,9 @@ fn the_label_edit_form_shows_the_colour_it_is_about_to_save() {
             Msg::Key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE)),
         );
     }
-    // The picker is where the key is advertised: it has no footer, so its title says so.
+    // The footer is where the key is advertised.
     let drawn = draw(&model);
-    assert!(drawn.contains("C-e edits"), "{drawn}");
+    assert!(drawn.contains("Ctrl-E edit"), "{drawn}");
 
     update(
         &mut model,
@@ -614,29 +616,25 @@ fn a_filtered_view_says_how_to_leave_it() {
 
     let drawn = draw(&model);
     let status = drawn.lines().last().unwrap_or_default();
-    assert!(status.contains("Esc:clear filter"), "{status}");
+    assert!(status.contains("Esc clear filter"), "{status}");
     assert!(status.contains("filtered"), "{status}");
     golden("80x24-filtered.txt", &draw(&model));
 }
 
 #[test]
 fn a_phone_terminal_still_answers_the_two_questions_the_header_is_for() {
-    // Termux on a phone, portrait. The tabs and the brand give way; which list this is
-    // and whether it is talking to the server do not.
+    // Termux on a phone, portrait. There is no strip at the top; which list this is and
+    // whether it is talking to the server are in the border of the box instead.
     let model = fixture((45, 20));
     let drawn = draw(&model);
     let header = drawn.lines().next().unwrap_or_default();
 
     assert!(header.contains("Work"), "the breadcrumb survives: {header}");
-    assert!(header.contains('⟳'), "and the sync state: {header}");
-    assert!(!header.contains("Kanban"), "the tabs gave way: {header}");
+    assert!(header.contains("✓ 2m ago"), "and the sync state: {header}");
     assert!(
         header.chars().count() <= 45,
         "and nothing overflowed: {header}"
     );
-    // The two halves never abut.
-    assert!(header.contains("  "), "{header}");
-
     assert!(model.frames().sidebar.is_none());
     assert!(model.frames().preview.is_none());
     golden("45x20-phone.txt", &draw(&model));
@@ -862,8 +860,7 @@ fn a_long_message_wraps_rather_than_losing_its_tail() {
 #[test]
 fn a_toast_never_swallows_the_list_it_is_reporting_on() {
     // A toast grows upward over the list, so on a short terminal the cap has to yield to
-    // the room there actually is. Six rows leaves three for the body: the column headings
-    // and one task survive, and the header is never drawn over.
+    // the room there actually is: the box's title and one task survive.
     let mut model = fixture((40, 6));
     model.status.toast = Some(Toast::error(
         "Not syncing: config error in /home/someone/.config/tui-do/token: could not read \
@@ -871,13 +868,10 @@ fn a_toast_never_swallows_the_list_it_is_reporting_on() {
     ));
     let drawn = draw(&model);
     let lines: Vec<&str> = drawn.lines().collect();
-    assert!(lines[0].starts_with("tui-do"), "the header: {:?}", lines[0]);
-    assert!(lines[1].starts_with('─'), "the rule: {:?}", lines[1]);
-    assert!(lines[2].contains("Title"), "the headings: {:?}", lines[2]);
+    assert!(lines[0].contains("Work"), "the title: {:?}", lines[0]);
     assert!(
-        lines[3].contains("Fix the token"),
-        "one task at least: {:?}",
-        lines[3]
+        lines.iter().any(|line| line.contains("Fix the token")),
+        "one task at least: {drawn}"
     );
 }
 
@@ -894,7 +888,7 @@ fn a_toast_takes_the_whole_status_line() {
     let status = drawn.lines().last().unwrap_or_default();
     assert!(status.contains("hide it with z s"), "{status}");
     assert!(
-        !status.contains("?:help"),
+        !status.contains("? help"),
         "the hints stood aside: {status}"
     );
     golden("80x24-toast.txt", &draw(&model));
@@ -908,7 +902,9 @@ fn a_chord_in_flight_is_visible() {
         Msg::Key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE)),
     );
     assert_eq!(model.pending.len(), 1);
-    golden("80x24-chord.txt", &draw(&model));
+    let drawn = draw(&model);
+    assert!(drawn.contains("p Go to a project"), "{drawn}");
+    golden("80x24-chord.txt", &drawn);
 }
 
 #[test]
@@ -967,9 +963,8 @@ fn the_selection_stays_on_screen_when_rows_wrap() {
 
 #[test]
 fn the_scroll_maths_measures_rows_at_the_width_they_are_drawn() {
-    // The list draws one column in from its edge, for the gutter, and the scroll maths
-    // measured at the full width. A title that fits in eighty columns and not in
-    // seventy-nine was one line to the maths and two on screen, so the selection walked
+    // The list draws in from its edge, and the scroll maths measured at the full width. A
+    // title one column too long for the space it is drawn in was one line to the maths and two on screen, so the selection walked
     // off the bottom with the offset still at zero.
     let mut model = fixture((80, 24));
     model.layouts = vec![ColumnLayout {
@@ -981,7 +976,7 @@ fn the_scroll_maths_measures_rows_at_the_width_they_are_drawn() {
         }],
     }];
     model.layout_ix = 0;
-    let width = model.frames().list.width as usize;
+    let width = model.frames().list_text_width() as usize + 1;
     model.data.tasks = (1..=30)
         .map(|n| {
             let mut title = format!("T{n:02}");
@@ -1090,22 +1085,146 @@ fn the_pane_being_driven_wears_the_brighter_selection() {
 }
 
 #[test]
-fn a_selection_never_borrows_the_rows_own_colours() {
-    // REVERSED is the specific thing that made an unfocused row loud: it turns every
-    // coloured span into a block of that colour.
-    let theme = tui_do_ui::theme::Theme::new(tui_do_ui::theme::ColorDepth::TrueColor);
+fn a_selected_row_is_one_colour_of_text_on_one_colour_of_bar() {
+    // A red date and a label's own colour could barely be read on the bar.
+    let mut model = fixture((160, 50));
+    model.theme = Theme::new(ColorDepth::TrueColor).with_mode(Mode::Dark);
     for focused in [true, false] {
-        let style = theme.selected(focused);
-        assert!(
-            !style.add_modifier.contains(Modifier::REVERSED),
-            "selected({focused}) still reverses the row's own spans"
-        );
-        assert!(
-            style.bg.is_some(),
-            "selected({focused}) must be findable on the screen"
-        );
+        model.focus = if focused { Focus::List } else { Focus::Sidebar };
+        let body = model.frames().list_body();
+        let (width, height) = model.size;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| view(&model, frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let bar = model.theme.selected(focused);
+        let row = (body.y..body.bottom())
+            .find(|y| buffer.cell((body.x, *y)).unwrap().bg == bar.bg.unwrap())
+            .expect("a bar");
+        for x in body.x..body.right() {
+            let cell = buffer.cell((x, row)).unwrap();
+            assert_eq!((Some(cell.bg), Some(cell.fg)), (bar.bg, bar.fg), "at {x}");
+        }
     }
-    assert_ne!(theme.pane(true).fg, theme.pane(false).fg);
+}
+
+#[test]
+fn a_selection_can_be_found_with_no_colour_at_all() {
+    let theme = Theme::new(ColorDepth::None);
+    assert!(theme
+        .selected(true)
+        .add_modifier
+        .contains(Modifier::REVERSED));
+    assert_ne!(theme.selected(true), theme.selected(false));
+}
+
+#[test]
+fn the_pane_being_driven_has_the_heavy_border() {
+    let mut model = fixture((160, 50));
+    let corner = |model: &Model, area: ratatui::layout::Rect| {
+        let line = draw(model)
+            .lines()
+            .nth(usize::from(area.y))
+            .unwrap()
+            .to_string();
+        line.chars().nth(usize::from(area.x)).unwrap()
+    };
+    let (list, sidebar) = (model.frames().list, model.frames().sidebar.unwrap());
+    assert_eq!((corner(&model, list), corner(&model, sidebar)), ('┏', '╭'));
+    model.focus = Focus::Sidebar;
+    assert_eq!((corner(&model, list), corner(&model, sidebar)), ('╭', '┏'));
+}
+
+/// Tasks due across every group, `each` of them in each.
+fn spread_out(each: i64) -> Vec<Task> {
+    let due = [Some(-3), Some(0), Some(3), Some(40), None];
+    let mut tasks = Vec::new();
+    for (group, days) in due.into_iter().enumerate() {
+        for n in 0..each {
+            let id = group as i64 * each + n + 1;
+            tasks.push(Task {
+                id: TaskId(id),
+                project_id: ProjectId(1),
+                title: format!("Task {id:02}."),
+                due_date: days.map_or_else(Timestamp::default, |days| {
+                    if days == 0 {
+                        Some(now() + jiff::SignedDuration::from_mins(1)).into()
+                    } else {
+                        at(days)
+                    }
+                }),
+                ..Task::default()
+            });
+        }
+    }
+    tasks
+}
+
+#[test]
+fn a_list_sorted_by_due_date_is_headed_by_group_and_any_other_is_not() {
+    let mut model = fixture((80, 24));
+    model.data.tasks = spread_out(2);
+    let drawn = draw(&model);
+    let mut from = 0;
+    for name in [
+        "▌ Overdue 2",
+        "▌ Today 2",
+        "▌ This week 2",
+        "▌ Later 2",
+        "▌ No date 2",
+    ] {
+        let at = drawn[from..].find(name);
+        from += at.unwrap_or_else(|| panic!("{name} is missing or out of order:\n{drawn}"));
+    }
+
+    // Finished tasks among them are not overdue.
+    model.query.include_done = true;
+    assert!(draw(&model).contains("Earlier 2"));
+
+    model.query.sort.descending = true;
+    assert!(!draw(&model).contains("Today 2"));
+}
+
+#[test]
+fn the_selection_stays_on_screen_among_the_headings_whichever_way_it_moves() {
+    for size in [
+        (80, 24),
+        (80, 11),
+        (45, 20),
+        (45, 8),
+        (45, 6),
+        (45, 5),
+        (45, 4),
+    ] {
+        let mut model = fixture(size);
+        model.data.tasks = spread_out(6);
+        model.list.selected = Some(TaskId(1));
+        model.list.offset = 0;
+        let mut check = |key: KeyCode| {
+            update(&mut model, Msg::Key(KeyEvent::new(key, KeyModifiers::NONE)));
+            let id = model.list.selected.unwrap().get();
+            let drawn = draw(&model);
+            assert!(
+                drawn.contains(&format!("Task {id:02}.")),
+                "{size:?} after {key:?}: task {id} is off screen:\n{drawn}"
+            );
+            id
+        };
+        for key in [KeyCode::Down, KeyCode::PageDown] {
+            for _ in 0..30 {
+                check(key);
+            }
+            assert_eq!(check(key), 30, "{size:?} reached the end");
+            let back = if key == KeyCode::Down {
+                KeyCode::Up
+            } else {
+                KeyCode::PageUp
+            };
+            for _ in 0..30 {
+                check(back);
+            }
+            assert_eq!(check(back), 1, "{size:?} came back");
+        }
+    }
 }
 
 #[test]
@@ -1271,18 +1390,11 @@ fn the_description_is_inset_to_match_the_fields_above_it() {
     // sitting one column left of the title and the fields drawn above it.
     let model = fixture((160, 50));
     let drawn = draw(&model);
-    let title_col = drawn
-        .lines()
-        .find_map(|line| line.find("Fix the token refresh"))
-        .expect("the title is drawn");
-    let field_col = drawn
-        .lines()
-        .find_map(|line| line.find("Project  Work"))
-        .expect("the project field is drawn");
-    let description_col = drawn
-        .lines()
-        .find_map(|line| line.find("The refresh call needs"))
-        .expect("the description is drawn");
+    // Cells, not bytes; and `that drops` is past where the list cuts the title.
+    let find = |needle: &str| drawn.lines().find_map(|line| column_of(line, needle));
+    let title_col = find("Fix the token refresh that drops").expect("the title is drawn");
+    let field_col = find("Project  Work").expect("the project field is drawn");
+    let description_col = find("The refresh call needs").expect("the description is drawn");
     assert_eq!(
         description_col, title_col,
         "the description should line up with the title:\n{drawn}"
@@ -1373,7 +1485,7 @@ fn a_long_title_in_the_edit_form_scrolls_to_the_caret() {
         drawn
             .lines()
             .enumerate()
-            .find(|(_, line)| line.contains("│ Title"))
+            .find(|(_, line)| line.contains("┃ Title"))
             .map(|(y, line)| (y, line.to_string()))
             .expect("the title field is drawn")
     };
@@ -1566,7 +1678,7 @@ fn key(model: &mut Model, code: KeyCode) {
 #[test]
 fn comments_follow_the_description_in_the_preview() {
     let drawn = draw(&commented((160, 50), 0));
-    assert!(drawn.contains("Comments (2)"), "{drawn}");
+    assert!(drawn.contains("├─ Comments · 2 ──"), "{drawn}");
     golden("160x50-comments.txt", &drawn);
 }
 
@@ -1610,7 +1722,7 @@ fn the_version_is_in_the_header_and_on_a_phone_in_the_help() {
     wide.version = "9.8.7".to_string();
     let drawn = draw(&wide);
     assert!(
-        drawn.lines().next().unwrap().starts_with("tui-do 9.8.7  "),
+        drawn.lines().next().unwrap().starts_with(" tui-do 9.8.7  "),
         "{drawn}"
     );
 
@@ -1622,4 +1734,40 @@ fn the_version_is_in_the_header_and_on_a_phone_in_the_help() {
     let drawn = draw(&phone);
     assert!(drawn.contains("9.8.7-dev (abc1234)"), "{drawn}");
     assert!(drawn.contains("j/k scrolls"), "{drawn}");
+}
+
+#[test]
+fn z_t_paints_every_cell_of_the_screen_and_of_a_modal() {
+    use ratatui::style::Color;
+
+    let cells = |model: &Model| {
+        let (width, height) = model.size;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| view(model, frame)).unwrap();
+        terminal.backend().buffer().content.clone()
+    };
+    let mut model = fixture((160, 50));
+    let before = cells(&model);
+    assert!(before.iter().any(|cell| cell.bg == Color::Reset));
+
+    for mode in [Mode::Light, Mode::Dark] {
+        press_all(&mut model, &chars("zt"));
+        assert_eq!(model.theme.mode(), mode);
+        for modal in [false, true] {
+            if modal {
+                key(&mut model, KeyCode::Char('?'));
+            }
+            assert!(
+                cells(&model)
+                    .iter()
+                    .all(|cell| cell.bg != Color::Reset && cell.fg != Color::Reset),
+                "{mode:?}, modal {modal}"
+            );
+        }
+        key(&mut model, KeyCode::Esc);
+    }
+
+    press_all(&mut model, &chars("zt"));
+    model.status.toast = None;
+    assert!(cells(&model) == before, "the third press puts it all back");
 }

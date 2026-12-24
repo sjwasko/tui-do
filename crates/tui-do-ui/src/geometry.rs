@@ -12,19 +12,20 @@ pub const SIDEBAR_AUTO_MIN: u16 = 100;
 /// Below this width the preview hides itself when it is on `Auto`.
 pub const PREVIEW_AUTO_MIN: u16 = 120;
 
-/// The breadcrumb-and-tabs strip, plus the rule under it.
-pub const HEADER_HEIGHT: u16 = 2;
+/// Below this width or height the screen is one box: no strip above it, and no column
+/// headings in it. The box's own border says which list it is and what sync is doing.
+pub const COMPACT_WIDTH: u16 = 60;
+/// See [`COMPACT_WIDTH`].
+pub const COMPACT_HEIGHT: u16 = 8;
 
 /// The status line.
 pub const STATUS_HEIGHT: u16 = 1;
 
-/// The column headings inside the task list.
-pub const LIST_HEADING_HEIGHT: u16 = 1;
-
 /// Where everything is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Frames {
-    /// Breadcrumb, view tabs and the sync indicator.
+    /// The strip naming the build, what is due and what sync is doing. No height at all on
+    /// a compact screen.
     pub header: Rect,
     /// The project tree, when showing.
     pub sidebar: Option<Rect>,
@@ -37,33 +38,56 @@ pub struct Frames {
 }
 
 impl Frames {
-    /// How many task rows fit, assuming one line each.
-    ///
-    /// Wrapped rows are taller, so this is the floor rather than the exact count. It is
-    /// what a page motion moves by, which is why an approximation is acceptable here and
-    /// would not be in the renderer.
+    /// Whether this screen is too small for the header strip and the column headings.
     #[must_use]
-    pub const fn list_rows(&self) -> usize {
-        self.list.height.saturating_sub(LIST_HEADING_HEIGHT) as usize
+    pub const fn compact(&self) -> bool {
+        self.header.height == 0
     }
 
-    /// Where the task list's rows are drawn: the list less its one-column gutter.
-    ///
-    /// The one width rows are both drawn and measured at. The scroll maths measured at
-    /// `list.width` while the view drew one column narrower, so a row that wrapped on
-    /// screen was one line to the maths and the selection walked off the bottom.
+    /// The column headings, inside the list's box.
     #[must_use]
-    pub const fn list_text(&self) -> Rect {
+    pub const fn list_heading(&self) -> Rect {
+        let inside = inside(self.list);
+        let height = if self.compact() || inside.height == 0 {
+            0
+        } else {
+            1
+        };
+        Rect { height, ..inside }
+    }
+
+    /// Where the task rows go, inside the list's box and under its headings.
+    ///
+    /// The scroll maths and the renderer both ask here. They have disagreed twice, and each
+    /// time the selection walked off the bottom of the screen.
+    #[must_use]
+    pub const fn list_body(&self) -> Rect {
+        let inside = inside(self.list);
+        let heading = self.list_heading().height;
         Rect {
-            x: self.list.x.saturating_add(LIST_GUTTER),
-            width: self.list.width.saturating_sub(LIST_GUTTER),
-            ..self.list
+            y: inside.y + heading,
+            height: inside.height - heading,
+            ..inside
         }
+    }
+
+    /// The width rows are drawn and measured at: the body less a column either side.
+    #[must_use]
+    pub const fn list_text_width(&self) -> u16 {
+        inside(self.list).width.saturating_sub(2)
     }
 }
 
-/// The column of gutter at the task list's left, so text never sits against a border.
-pub const LIST_GUTTER: u16 = 1;
+/// What is left of a box once its border is drawn.
+#[must_use]
+pub const fn inside(area: Rect) -> Rect {
+    Rect {
+        x: area.x.saturating_add(1),
+        y: area.y.saturating_add(1),
+        width: area.width.saturating_sub(2),
+        height: area.height.saturating_sub(2),
+    }
+}
 
 /// The width the sidebar takes at this terminal width.
 #[must_use]
@@ -90,18 +114,12 @@ pub fn frames(width: u16, height: u16, sidebar: bool, preview: bool) -> Frames {
     // The status row is claimed first and always sits on the frame's last row. It holds
     // every prompt and the caret that goes with it; at heights 1-2 it was placed below a
     // full header, which is below the frame, so a prompt drew nowhere and the caret went
-    // outside the buffer. The header gives up its rows instead.
+    // outside the buffer. The header gives up its row instead.
     let status_height = STATUS_HEIGHT.min(height);
-    let header = Rect::new(
-        0,
-        0,
-        width,
-        HEADER_HEIGHT.min(height.saturating_sub(status_height)),
-    );
+    let compact = width < COMPACT_WIDTH || height < COMPACT_HEIGHT;
+    let header = Rect::new(0, 0, width, u16::from(!compact));
     let body_top = header.height;
-    let body_height = height
-        .saturating_sub(HEADER_HEIGHT)
-        .saturating_sub(STATUS_HEIGHT);
+    let body_height = height.saturating_sub(body_top + status_height);
     let status = Rect::new(0, body_top + body_height, width, status_height);
 
     let mut left = 0;
@@ -173,8 +191,26 @@ mod tests {
     }
 
     #[test]
-    fn a_page_is_the_list_minus_its_headings() {
-        let frames = frames(120, 40, false, false);
-        assert_eq!(frames.list_rows(), 40 - 2 - 1 - 1);
+    fn the_rows_are_the_box_less_its_border_and_headings() {
+        let wide = frames(120, 40, false, false);
+        assert_eq!(wide.list_body().height, 40 - 1 - 1 - 2 - 1);
+        assert_eq!(wide.list_text_width(), 120 - 2 - 2);
+
+        // A phone spends no rows on the strip or the headings.
+        let phone = frames(45, 20, false, false);
+        assert!(phone.compact());
+        assert_eq!(phone.list_heading().height, 0);
+        assert_eq!(phone.list_body().height, 20 - 1 - 2);
+    }
+
+    #[test]
+    fn no_size_is_too_small_to_lay_out() {
+        for width in 0..12 {
+            for height in 0..12 {
+                let frames = frames(width, height, true, true);
+                assert!(frames.list_body().bottom() <= height.max(1) + 1);
+                assert!(frames.status.bottom() <= height);
+            }
+        }
     }
 }

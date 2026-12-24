@@ -1,40 +1,40 @@
-tui-do  Work › List  Table (soon)  Kanban (soon)                                                        ⟳ synced 2m ago
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  All tasks          4 │ Title                   Project    Labels   Due        │ Fix the token refresh that drops the
-  Due soon           2 │ !!!!! Fix the token re… Work        urgent  2 days ago │ cookie
-  Favorites          2 │ !!! Ship the release    Work                Tomorrow   │ ──────────────────────────────────────
-Proje┌Keys───────────────────────────────────────────────────────────────────────────────────────────────────────┐
-▾ Hom│Navigation                                             Tasks                                               │
-    E│  j / ↓       Move down                                  n           Add a task                            │
-  Wor│  k / ↑       Move up                                    e           Edit the selected task                │
-     │  C-d / PgDn  Page down                                  t           Mark done, or not done                │
-     │  C-u / PgUp  Page up                                    p           Set priority                          │
-     │  g g / Home  Jump to the top                            d           Set the due date                      │e set
-     │  G / End     Jump to the bottom                         o           Open a link in the selected task      │
-     │  Tab         Focus the next pane                        m           Move to another project               │
-     │  S-Tab       Focus the previous pane                    l           Add or remove labels                  │
-     │  Esc         Back to the list, then out of a search     c           Read or add comments                  │
-     │  g p         Go to a project                            Space       Configured quick actions              │
-     │  g a         Go to a label                              x / Del     Delete the task                       │
-     │  /           Search the current list                    U           Undo the last change                  │
-     │  Enter       Open the selected task                     C-r         Redo                                  │
-     │  u           Open the task's project                                                                      │
-     │                                                       View                                                │
-     │                                                         z s         Show or hide the sidebar              │
-     │                                                         z p         Show or hide the preview pane         │
-     │                                                         z d         Show or hide completed tasks          │
-     │                                                         L           Next column layout                    │
-     │                                                         H           Previous column layout                │
-     │                                                                                                           │
-     │                                                       Application                                         │
-     │                                                         r / F5      Sync changes                          │
-     │                                                         R           Sync everything                       │
-     │                                                         :           Run a command by name                 │
-     │                                                         ?           Show this help                        │
-     │                                                         q / C-c     Quit                                  │
-     └───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-                       │                                                        │
-4 tasks                                                                                   ?:help  /:search  g:go  q:quit
+ tui-do                                                                   ! 1 overdue   ○ 1 this week   ✓ synced 2m ago
+╭ Lists ───────────────╮┏ Work · 4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ by due date ┓╭ Work · WORK-42 ──────────────────────╮
+│  All tasks         4 │┃ Pri Title                   Project              Due ┃│ Fix the token refresh that drops the │
+│  Due soon          2 │┃▌ Overdue 1                                           ┃│ cookie                               │
+│  Fa┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓     │
+│ Pro┃Navigation                                             Tasks                                               ┃     │
+│▾ Ho┃  j / ↓       Move down                                  n           Add a task                            ┃     │
+│    ┃  k / ↑       Move up                                    e           Edit the selected task                ┃     │
+│  Wo┃  C-d / PgDn  Page down                                  t           Mark done, or not done                ┃     │
+│    ┃  C-u / PgUp  Page up                                    p           Set priority                          ┃     │
+│    ┃  g g / Home  Jump to the top                            d           Set the due date                      ┃e    │
+│    ┃  G / End     Jump to the bottom                         o           Open a link in the selected task      ┃     │
+│    ┃  Tab         Focus the next pane                        m           Move to another project               ┃     │
+│    ┃  S-Tab       Focus the previous pane                    l           Add or remove labels                  ┃     │
+│    ┃  Esc         Back to the list, then out of a search     c           Read or add comments                  ┃     │
+│    ┃  g p         Go to a project                            Space       Configured quick actions              ┃     │
+│    ┃  g a         Go to a label                              x / Del     Delete the task                       ┃     │
+│    ┃  /           Search the current list                    U           Undo the last change                  ┃     │
+│    ┃  Enter       Open the selected task                     C-r         Redo                                  ┃     │
+│    ┃  u           Open the task's project                                                                      ┃     │
+│    ┃                                                       View                                                ┃     │
+│    ┃                                                         z s         Show or hide the sidebar              ┃     │
+│    ┃                                                         z p         Show or hide the preview pane         ┃     │
+│    ┃                                                         z d         Show or hide completed tasks          ┃     │
+│    ┃                                                         z t         Light, dark or terminal colors        ┃     │
+│    ┃                                                         z c         Color set: blue, green or calm        ┃     │
+│    ┃                                                         L           Next column layout                    ┃     │
+│    ┃                                                         H           Previous column layout                ┃     │
+│    ┃                                                                                                           ┃     │
+│    ┃                                                       Application                                         ┃     │
+│    ┃                                                         r / F5      Sync changes                          ┃     │
+│    ┃                                                         R           Sync everything                       ┃     │
+│    ┃                                                         :           Run a command by name                 ┃     │
+│    ┃                                                         ?           Show this help                        ┃     │
+│    ┃                                                         q / C-c     Quit                                  ┃     │
+│    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     │
+│                      │┃                                                      ┃│                                      │
+│                      │┃                                                      ┃│                                      │
+╰──────────────────────╯┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛╰──────────────────────────────────────╯
+ HELP  j/k scroll  Esc close

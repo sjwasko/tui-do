@@ -40,6 +40,7 @@
 pub mod assist;
 pub mod effect;
 pub mod geometry;
+pub mod groups;
 pub mod keymap;
 pub mod markdown;
 pub mod modal;

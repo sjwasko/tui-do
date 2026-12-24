@@ -1,50 +1,50 @@
-tui-do  Work › List  Table (soon)  Kanban (soon)                                                                                                ⟳ synced 2m ago
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  All tasks                  4 │ Title                           Project         Labels        Due         │ Fix the token refresh that drops the cookie
-  Due soon                   2 │ !!!!! Fix the token refresh th… Work             urgent …     2 days ago  │ ───────────────────────────────────────────────────
-  Favorites                  2 │ !!! Ship the release            Work                          Tomorrow    │ Project  Work
-Projects                       │ Renew the passport              Home             backend      Sep 23      │ ID       WORK-42
-▾ Home                       1 │ A task with no date at all      Work                          —           │ Due      2 days ago
-    Errands                    │                                                                           │ Priority P5
-  Work                       3 │                                                                           │ Labels    urgent  backend
-                               │                                                                           │
-                               │                                                                           │ The refresh call needs the cookie set by POST
-                               │                                                                           │ /login.
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-                               │                                                                           │
-4 tasks                                                                                                                           ?:help  /:search  g:go  q:quit
+ tui-do                                                                                                           ! 1 overdue   ○ 1 this week   ✓ synced 2m ago
+╭ Lists ───────────────────────╮┏ Work · 4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ by due date ┓╭ Work · WORK-42 ───────────────────────────────────╮
+│  All tasks                 4 │┃ Pri Title                        Project       Labels               Due ┃│ Fix the token refresh that drops the cookie       │
+│  Due soon                  2 │┃▌ Overdue 1                                                              ┃│                                                   │
+│  Favorites                 2 │┃ P5  Fix the token refresh that … Work          ● urgent …    2 days ago ┃│ Project  Work                                     │
+│ Projects                     │┃▌ This week 1                                                            ┃│ Due      2 days ago                               │
+│▾ Home                      1 │┃ P3  Ship the release             Work                          Tomorrow ┃│ Priority P5 · DO NOW                              │
+│    Errands                   │┃▌ Later 1                                                                ┃│ Labels   ● urgent ● backend                       │
+│  Work                      3 │┃     Renew the passport           Home          ● backend         Sep 23 ┃│                                                   │
+│                              │┃▌ No date 1                                                              ┃│ The refresh call needs the cookie set by POST     │
+│                              │┃     A task with no date at all   Work                                 — ┃│ /login.                                           │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+│                              │┃                                                                         ┃│                                                   │
+╰──────────────────────────────╯┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛╰───────────────────────────────────────────────────╯
+ TASKS  n add  e edit  t done  d due  c comments  / search  z t light/dark  z c colors  q quit                                                           ? help

@@ -773,6 +773,27 @@ and across a daylight-saving change (BUG-20).
 
 ## Auth and credentials
 
+**17. ~~Light and dark mode.~~** *(built 2026-12-24 on `v1.3-light-dark`, for v1.3.0)*
+
+`z t` goes light, dark, then back to the terminal's own colors, and the choice is remembered
+on that machine under `ui.color_mode`. Light and dark fill in the background;
+`Theme::paint` does it in one pass over the finished frame. Vikunja uses no `z` keys, so
+nothing collides. `tui-do add` keeps the terminal's colors: it draws in the shell's own
+screen, not a page of its own.
+
+**18. ~~A clearer screen.~~** *(built 2026-12-24 on `v1.3-light-dark`, for v1.3.0)*
+
+Asked for because the highlight was hard to see: the project name on it was 1.9:1 against the
+bar. The screen is now three boxes, the one in use with a heavy border, around a table grouped
+by due date. A selected row is one text color on one bar color, and a test holds every text
+and background pair in all three color sets to 4.5:1. `z c` changes the set (`ui.color_set`),
+in light, dark and terminal mode alike. The view tabs are gone from the header until there is
+a second view to show.
+
+The date headings take rows, so `update` counts them through `RowContext::headed`, the same
+call the renderer makes. A window always opens with its group's heading, even part way through
+the group, so a row's height does not depend on where the scrolling started.
+
 **7. ~~Decide: OAuth first, or keychain first.~~ Decided 2026-09-08: keychain first.**
 `tui-do login` is named and shaped now so the OAuth flow lands in it later rather than
 displacing it. OAuth is blocked on item 1 merging *and* a server carrying it being deployed,

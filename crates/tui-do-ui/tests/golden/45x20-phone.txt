@@ -1,20 +1,20 @@
-tui-do  Work                 ⟳ synced 2m ago
-─────────────────────────────────────────────
- Title                 Project    Due
- !!!!! Fix the token … Work       2 days ago
- !!! Ship the release  Work       Tomorrow
- Renew the passport    Home       Sep 23
- A task with no date … Work       —
-
-
-
-
-
-
-
-
-
-
-
-
-4 tasks        ?:help  /:search  g:go  q:quit
+┏ Work · 4 ━━━━━━━━━━━━━━━━━━━━━━━ ✓ 2m ago ┓
+┃▌ Overdue 1                                ┃
+┃ P5  Fix the token refresh t…   2 days ago ┃
+┃▌ This week 1                              ┃
+┃ P3  Ship the release             Tomorrow ┃
+┃▌ Later 1                                  ┃
+┃     Renew the passport             Sep 23 ┃
+┃▌ No date 1                                ┃
+┃     A task with no date at …            — ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┃                                           ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ TASKS  n add  e edit  t done         ? help
