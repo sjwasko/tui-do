@@ -233,6 +233,14 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE task_reminders;
     ALTER TABLE task_reminders_v7 RENAME TO task_reminders;
     ",
+    // v8 -- a task's comments, as the JSON the server sends.
+    //
+    // A column rather than a table: they are only ever read with their task. Startup's
+    // full pull fills it in. NULL is "the server never said", which an API token without
+    // the comment permission leaves for good.
+    r"
+    ALTER TABLE tasks ADD COLUMN comments TEXT;
+    ",
 ];
 
 /// The schema version this build expects.

@@ -14,7 +14,9 @@ use ratatui::style::Modifier;
 use ratatui::Terminal;
 use tui_do_core::config::columns::{Column, ColumnLayout, ColumnSpec};
 use tui_do_core::models::datetime::Timestamp;
-use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskId};
+use tui_do_core::models::{
+    CommentId, Label, LabelId, Project, ProjectId, Task, TaskComment, TaskId, User,
+};
 use tui_do_core::store::{ProjectCounts, TaskCount};
 use tui_do_core::Config;
 use tui_do_ui::model::{Focus, PaneState, SyncStatus, Toast};
@@ -1519,4 +1521,85 @@ fn a_terminal_one_or_two_rows_tall_keeps_the_prompt_and_caret_inside_it() {
             }
         }
     }
+}
+
+/// `fixture`, with a conversation on its first task: `extra` one-line comments, then two.
+fn commented(size: (u16, u16), extra: i64) -> Model {
+    let mut model = fixture(size);
+    let by = |name: &str| {
+        Some(User {
+            username: name.to_string(),
+            ..User::default()
+        })
+    };
+    let mut comments: Vec<TaskComment> = (1..=extra)
+        .map(|n| TaskComment {
+            id: CommentId(n),
+            comment: format!("<p>earlier {n}</p>"),
+            author: by("alice"),
+            created: at(-3),
+            ..TaskComment::default()
+        })
+        .collect();
+    comments.push(TaskComment {
+        id: CommentId(90),
+        comment: "<p>The vendor says the cookie is set by <strong>POST</strong>, not GET.</p>"
+            .to_string(),
+        author: by("alice"),
+        created: at(-1),
+        ..TaskComment::default()
+    });
+    comments.push(TaskComment {
+        id: CommentId(-1),
+        comment: "<p>a&lt;b &amp; that fixed it</p>".to_string(),
+        created: at(0),
+        ..TaskComment::default()
+    });
+    model.data.tasks[0].comments = comments;
+    model
+}
+
+fn key(model: &mut Model, code: KeyCode) {
+    update(model, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+}
+
+#[test]
+fn comments_follow_the_description_in_the_preview() {
+    let drawn = draw(&commented((160, 50), 0));
+    assert!(drawn.contains("Comments (2)"), "{drawn}");
+    golden("160x50-comments.txt", &drawn);
+}
+
+#[test]
+fn the_comments_box_reads_and_writes_on_a_phone() {
+    let mut model = commented((45, 20), 0);
+    key(&mut model, KeyCode::Char('c'));
+    golden("45x20-comments.txt", &draw(&model));
+}
+
+#[test]
+fn a_long_thread_opens_at_its_newest_and_scrolls_to_its_oldest() {
+    let mut model = commented((80, 24), 30);
+    key(&mut model, KeyCode::Char('c'));
+    let drawn = draw(&model);
+    assert!(drawn.contains("a<b & that fixed it"), "{drawn}");
+    assert!(!drawn.contains("earlier 1 "), "{drawn}");
+
+    for _ in 0..40 {
+        key(&mut model, KeyCode::PageUp);
+    }
+    let top = draw(&model);
+    assert!(top.contains("earlier 1"), "{top}");
+    // Held to what there is, so the first key back down moves.
+    key(&mut model, KeyCode::Down);
+    assert_ne!(draw(&model), top);
+}
+
+#[test]
+fn an_empty_comments_box_says_whether_the_server_was_asked() {
+    let mut model = fixture((45, 20));
+    key(&mut model, KeyCode::Char('c'));
+    assert!(draw(&model).contains("tasks_comments"));
+    model.data.tasks[0].comment_count = Some(0);
+    assert!(draw(&model).contains("No comments yet"));
 }

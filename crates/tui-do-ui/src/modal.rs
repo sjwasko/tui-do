@@ -462,6 +462,8 @@ pub enum Modal {
     Due(DueState),
     /// Ticking labels on and off one task.
     Labels(LabelsState),
+    /// Reading one task's comments and adding to them.
+    Comments(CommentsState),
     /// Renaming or recolouring one label.
     LabelEdit(LabelEditState),
     /// Asking whether to make the labels a task line named and the server has not got.
@@ -514,6 +516,14 @@ pub enum Submission {
         task: TaskId,
         /// What was typed, against what was prefilled.
         due: Prefilled,
+    },
+    /// Add this comment to `task`. Always an [`Outcome::Update`]: the box stays open, so
+    /// what was sent is seen in the thread.
+    Comment {
+        /// The task the box was opened on.
+        task: TaskId,
+        /// What was typed.
+        text: String,
     },
     /// Make `chosen`, exactly these, `task`'s labels.
     Labels {
@@ -1122,6 +1132,68 @@ impl ModalView for DueState {
 
     fn title(&self) -> String {
         "Due date".to_string()
+    }
+}
+
+/// One task's comments, with a line to type another into.
+///
+/// Holds no comments itself: the thread is drawn from the task, so one that arrives with a
+/// sync appears in the open box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentsState {
+    /// The task this box was opened on.
+    pub task: TaskId,
+    /// What has been typed.
+    pub input: TextInput,
+    /// How many lines the thread is scrolled up from its newest.
+    pub up: u16,
+    title: String,
+}
+
+impl CommentsState {
+    /// The box for one task, showing its newest comment.
+    #[must_use]
+    pub fn new(task: &Task) -> Self {
+        Self {
+            task: task.id,
+            input: TextInput::new(""),
+            up: 0,
+            title: crate::rows::truncate(&task.title, 50),
+        }
+    }
+}
+
+impl ModalView for CommentsState {
+    fn handle(&mut self, key: Key) -> Outcome {
+        /// Lines moved by PgUp and PgDn.
+        const PAGE: u16 = 10;
+        match key.code {
+            KeyCode::Esc => return Outcome::Dismiss,
+            KeyCode::Enter => {
+                let text = self.input.value().trim().to_string();
+                if !text.is_empty() {
+                    self.input = TextInput::new("");
+                    self.up = 0;
+                    return Outcome::Update(Submission::Comment {
+                        task: self.task,
+                        text,
+                    });
+                }
+            }
+            // `update` holds these to what there is to scroll.
+            KeyCode::Up => self.up = self.up.saturating_add(1),
+            KeyCode::Down => self.up = self.up.saturating_sub(1),
+            KeyCode::PageUp => self.up = self.up.saturating_add(PAGE),
+            KeyCode::PageDown => self.up = self.up.saturating_sub(PAGE),
+            _ => {
+                self.input.press(key);
+            }
+        }
+        Outcome::Consumed
+    }
+
+    fn title(&self) -> String {
+        format!("Comments — {}", self.title)
     }
 }
 
@@ -2026,6 +2098,7 @@ impl Modal {
             Self::Priority(state) => state,
             Self::Due(state) => state,
             Self::Labels(state) => state,
+            Self::Comments(state) => state,
             Self::LabelEdit(state) => state,
             Self::ConfirmLabels(state) => state,
             Self::QuickActions(state) => state,
@@ -2053,6 +2126,7 @@ impl Modal {
             Self::Priority(state) => swap(&mut state.task),
             Self::Due(state) => swap(&mut state.task),
             Self::Labels(state) => swap(&mut state.task),
+            Self::Comments(state) => swap(&mut state.task),
             Self::QuickActions(state) => swap(&mut state.task),
             Self::Edit(state) => swap(&mut state.before.id),
             Self::ConfirmLabels(state) => {
@@ -2088,6 +2162,7 @@ impl Modal {
             Self::Priority(state) => state.title(),
             Self::Due(state) => state.title(),
             Self::Labels(state) => state.title(),
+            Self::Comments(state) => state.title(),
             Self::LabelEdit(state) => state.title(),
             Self::ConfirmLabels(state) => state.title(),
             Self::QuickActions(state) => state.title(),

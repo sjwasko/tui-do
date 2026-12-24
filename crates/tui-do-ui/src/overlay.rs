@@ -301,5 +301,17 @@ pub(crate) fn land<'a>(
             Landed::Relabelled(after)
         }
         Mutation::CreateLabel { .. } => Landed::InPlace,
+        Mutation::AddComment { task, comment } => {
+            if let Some(existing) = tasks.iter_mut().find(|row| row.id == *task) {
+                // A load may have caught it already, as typed or as the server sent it back.
+                let shown = existing.comments.iter().any(|held| {
+                    held.comment == comment.comment && held.created.get() >= comment.created.get()
+                });
+                if !shown {
+                    existing.comments.push((**comment).clone());
+                }
+            }
+            Landed::InPlace
+        }
     }
 }

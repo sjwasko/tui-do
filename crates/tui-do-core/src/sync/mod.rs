@@ -49,8 +49,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
-use tui_do_api::models::{Label, LabelId, ProjectId, Task, TaskId};
-use tui_do_api::{ApiError, Client, TaskQuery};
+use tui_do_api::models::{Label, LabelId, ProjectId, Task, TaskComment, TaskId};
+use tui_do_api::{ApiError, Client, Expand, TaskQuery};
 
 use crate::error::Result;
 use crate::store::{
@@ -305,6 +305,8 @@ enum Sent {
     LabelCreated(Box<Label>),
     /// A label was renamed or recoloured, and this is the server's copy of it.
     LabelUpdated(Box<Label>),
+    /// A comment was posted, and this is the server's copy of it.
+    Commented(Box<TaskComment>),
     /// It landed and there is nothing to store.
     Done,
 }
@@ -699,6 +701,16 @@ impl Sync {
                         .await?
                         .into_iter()
                         .filter(|queued| {
+                            // A comment stands apart from the task's edits: neither one
+                            // being refused says anything about the other. Only a refused
+                            // task create takes its comments with it.
+                            if queued.id != entry.id
+                                && (matches!(entry.mutation, Mutation::AddComment { .. })
+                                    || (matches!(queued.mutation, Mutation::AddComment { .. })
+                                        && !matches!(entry.mutation, Mutation::CreateTask { .. })))
+                            {
+                                return false;
+                            }
                             // A refused create's id will never be issued, so what names it
                             // goes however recently it was queued. An edit made while the
                             // create was on the wire otherwise went out against the
@@ -830,6 +842,11 @@ impl Sync {
                 // queued for this label, or the first of two renames would put its title
                 // back over the second. One transaction, as for a task.
                 self.store.upsert_labels_from_server(vec![*updated]).await?;
+            }
+            (Sent::Commented(assigned), Mutation::AddComment { task, comment }) => {
+                self.store
+                    .settle_comment(entry.id, *task, comment.id, *assigned)
+                    .await?;
             }
             _ => self.store.complete(entry.id).await?,
         }
@@ -1041,7 +1058,87 @@ impl Sync {
                 }
                 Sent::LabelUpdated(Box::new(self.client.update_label(&merged.label).await?))
             }
+            Mutation::AddComment { task, comment } => Sent::Commented(Box::new(
+                self.comment_or_adopt(entry, *task, comment).await?,
+            )),
         })
+    }
+
+    /// Post the comment, unless an earlier attempt already did and its answer was lost.
+    ///
+    /// An earlier attempt's is the one with this text, by this user, made since the entry
+    /// was queued, that the store does not hold.
+    async fn comment_or_adopt(
+        &self,
+        entry: &OutboxEntry,
+        task: TaskId,
+        comment: &TaskComment,
+    ) -> std::result::Result<TaskComment, ApiError> {
+        if entry.may_have_been_sent() {
+            let since = entry.created - jiff::SignedDuration::from_secs(CLOCK_SKEW_MARGIN_SECONDS);
+            let me = self.client.current_user().await?.id;
+            let held = match self.store.task(task).await {
+                Ok(held) => held.map(|task| task.comments).unwrap_or_default(),
+                Err(error) => {
+                    tracing::warn!(%error, "cannot tell which comments are known; posting");
+                    return self
+                        .client
+                        .create_comment(task, comment.comment.as_str())
+                        .await;
+                }
+            };
+            let found = searched(self.client.task_comments(task).await)?
+                .into_iter()
+                .find(|posted| {
+                    posted.comment == comment.comment
+                        && posted.author.as_ref().is_some_and(|author| author.id == me)
+                        && posted.created.get().is_some_and(|made| made >= since)
+                        && !held.iter().any(|known| known.id == posted.id)
+                });
+            if let Some(found) = found {
+                return Ok(found);
+            }
+        }
+        let posted = self
+            .client
+            .create_comment(task, comment.comment.as_str())
+            .await;
+        // Vikunja answers 401 both for a dead token and for one that was never given this
+        // permission. The first is worth waiting out; the second would hold the task's other
+        // changes back for good. A token that can still say who it belongs to is the second.
+        if matches!(posted, Err(ApiError::Unauthorized { .. }))
+            && self.client.current_user().await.is_ok()
+        {
+            return Err(ApiError::Forbidden {
+                code: None,
+                message: "your API token lacks the tasks_comments permission".to_string(),
+            });
+        }
+        posted
+    }
+
+    /// Fetch the whole thread of each task the listing gave only part of.
+    ///
+    /// A listing carries a task's first 50 comments, so without this the newest are the ones
+    /// missing.
+    async fn complete_threads(&self, tasks: &mut [Task]) -> Result<()> {
+        for task in tasks {
+            let given = i64::try_from(task.comments.len()).unwrap_or(i64::MAX);
+            if task.comment_count.is_none_or(|count| count <= given) {
+                continue;
+            }
+            match self.client.task_comments(task.id).await {
+                Ok(comments) => task.comments = comments,
+                // Not allowed, or deleted since the listing. The first 50 will have to do.
+                Err(error)
+                    if is_permanent(&error) || matches!(error, ApiError::Unauthorized { .. }) =>
+                {
+                    tracing::warn!(task = task.id.get(), %error, "cannot read every comment");
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 
     /// Refresh the store from the server.
@@ -1193,9 +1290,27 @@ impl Sync {
                 TaskQuery::new().filter(format!("updated > '{from}'"))
             }
         };
-        let mut pager = self.client.tasks(&query)?;
+        let with_comments = query
+            .clone()
+            .expand(Expand::Comments)
+            .expand(Expand::CommentCount);
+        let mut pager = self.client.tasks(&with_comments)?;
+        let mut next = match pager.next_page().await {
+            // Vikunja 2.8 refuses the whole listing to a token without the comment
+            // permission. The token is good, `current_user` above having answered, so the
+            // tasks are still to be had without their comments.
+            Err(error)
+                if is_permanent(&error) || matches!(error, ApiError::Unauthorized { .. }) =>
+            {
+                tracing::warn!(%error, "cannot read comments; pulling tasks without them");
+                pager = self.client.tasks(&query)?;
+                pager.next_page().await?
+            }
+            first => first?,
+        };
         let mut seen: Vec<TaskId> = Vec::new();
-        while let Some(page) = pager.next_page().await? {
+        while let Some(mut page) = next {
+            self.complete_threads(&mut page.items).await?;
             seen.extend(page.items.iter().map(|task| task.id));
             let applied = self.store.upsert_tasks_from_server(page.items).await?;
             report.tasks += applied.stored;
@@ -1212,6 +1327,7 @@ impl Sync {
                 stored: report.tasks,
                 pages: pager.total_pages(),
             });
+            next = pager.next_page().await?;
         }
         // Only a full listing may delete. `seen` from a filtered one names what changed,
         // and every unchanged task in the store is absent from it -- retaining against

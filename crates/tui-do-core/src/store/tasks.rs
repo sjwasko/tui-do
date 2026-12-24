@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
-use tui_do_api::models::{ProjectId, ReminderRelation, Task, TaskId, TaskReminder, User};
+use tui_do_api::models::{
+    ProjectId, ReminderRelation, Task, TaskComment, TaskId, TaskReminder, User,
+};
 
 use super::labels::{attach_label, attach_server_label, labels_for_tasks};
 use super::sql::{
@@ -493,7 +495,46 @@ pub(super) fn upsert_server_task(
     task: &Task,
     now: jiff::Timestamp,
 ) -> Result<()> {
-    write_task(tx, task, now, Source::Server)
+    write_task(tx, task, now, Source::Server)?;
+    // Only when the server said how many there are: a write's answer never does, nor does
+    // an old server, and either would empty the thread.
+    if task.comment_count.is_some() {
+        let mut comments = task.comments.clone();
+        comments.sort_by_key(|comment| (comment.created.get(), comment.id.get()));
+        write_comments(tx, task.id, &comments)?;
+    }
+    Ok(())
+}
+
+/// The comments stored for a task. Empty when there is no such task.
+pub(super) fn read_comments(tx: &Transaction<'_>, task: TaskId) -> Result<Vec<TaskComment>> {
+    let stored: Option<Option<String>> = tx
+        .query_row(
+            "SELECT comments FROM tasks WHERE id = ?1",
+            params![task.get()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match stored.flatten() {
+        Some(stored) => serde_json::from_str(&stored)?,
+        None => Vec::new(),
+    })
+}
+
+/// Replace the comments stored for a task.
+///
+/// Apart from [`upsert_task`], which leaves them alone: an edit carries the task as the
+/// user saw it, and a comment stored since would go.
+pub(super) fn write_comments(
+    tx: &Transaction<'_>,
+    task: TaskId,
+    comments: &[TaskComment],
+) -> Result<()> {
+    tx.execute(
+        "UPDATE tasks SET comments = ?1 WHERE id = ?2",
+        params![serde_json::to_string(comments)?, task.get()],
+    )?;
+    Ok(())
 }
 
 /// Who a task being written came from, which decides how its embedded labels land.
@@ -555,7 +596,7 @@ fn write_task(
             task.index,
             i64::from(task.is_favorite),
             task.bucket_id,
-            task.comment_count,
+            task.comment_count.unwrap_or(0),
             task.created_by.as_ref().map_or(0, |u| u.id.get()),
             stamp(task.created.get()),
             stamp(task.updated.get()),
@@ -755,6 +796,9 @@ fn assignees_for_tasks(
 
 /// Build a task from a row of the `tasks` table. Labels and assignees are filled after.
 fn row_to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
+    let comments: Option<Vec<TaskComment>> = row
+        .get::<_, Option<String>>("comments")?
+        .and_then(|stored| serde_json::from_str(&stored).ok());
     Ok(Task {
         id: row.get::<_, i64>("id")?.into(),
         project_id: row.get::<_, i64>("project_id")?.into(),
@@ -775,7 +819,10 @@ fn row_to_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         index: row.get("task_index")?,
         is_favorite: row.get::<_, i64>("is_favorite")? != 0,
         bucket_id: row.get("bucket_id")?,
-        comment_count: row.get("comment_count")?,
+        comment_count: comments
+            .as_ref()
+            .map(|comments| i64::try_from(comments.len()).unwrap_or(i64::MAX)),
+        comments: comments.unwrap_or_default(),
         cover_image_attachment_id: row.get::<_, i64>("cover_image_attachment_id")?.into(),
         created: instant(row, "created")?.into(),
         updated: instant(row, "updated")?.into(),

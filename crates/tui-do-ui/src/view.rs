@@ -17,9 +17,9 @@ use crate::geometry;
 use crate::keymap::{help_rows, HelpRow};
 use crate::markdown;
 use crate::modal::{
-    ConfirmLabelsState, DueState, EditField, EditState, KeysChangedState, LabelEditState,
-    LabelField, LabelsState, Modal, PickerState, PriorityState, QuickActionsState, SearchState,
-    TextInput, MAX_PRIORITY,
+    CommentsState, ConfirmLabelsState, DueState, EditField, EditState, KeysChangedState,
+    LabelEditState, LabelField, LabelsState, Modal, PickerState, PriorityState, QuickActionsState,
+    SearchState, TextInput, MAX_PRIORITY,
 };
 use crate::model::{Focus, Level, Model, SyncStatus};
 use crate::query::Scope;
@@ -518,7 +518,131 @@ fn preview_lines(model: &Model, task: &Task, inner: Rect, budget: usize) -> Vec<
             lines.push(Line::from(spans));
         }
     }
+    if !task.comments.is_empty() && lines.len() < budget {
+        lines.push(Line::default());
+        lines.push(Line::from(Span::styled(
+            format!(" Comments ({})", task.comments.len()),
+            theme.heading(),
+        )));
+        lines.extend(comment_lines(model, task, width));
+    }
     lines
+}
+
+/// A task's comments, oldest first, inset by one column: who, when, then what they said.
+fn comment_lines(model: &Model, task: &Task, width: u16) -> Vec<Line<'static>> {
+    let theme = model.theme;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for comment in &task.comments {
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+        let author = match &comment.author {
+            // Typed here, and the server has not answered yet.
+            _ if comment.id.get() <= 0 => "You".to_string(),
+            Some(author) => author.display_name().to_string(),
+            None => "Someone".to_string(),
+        };
+        let made = comment.created.get();
+        let time = made.map_or_else(String::new, |at| {
+            at.to_zoned_datetime(model.now.time_zone().clone())
+                .strftime(" %-I:%M %p")
+                .to_string()
+        });
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {author}"), theme.accent()),
+            Span::styled(
+                format!(" · {}{time}", rows::relative_date(made, &model.now)),
+                theme.muted(),
+            ),
+        ]));
+        for line in markdown::render(&comment.comment, width, theme) {
+            let mut spans = vec![Span::raw(" ")];
+            spans.extend(line.spans);
+            lines.push(Line::from(spans));
+        }
+    }
+    lines
+}
+
+/// The size asked for by the comments box, borders included.
+const COMMENTS_SIZE: (u16, u16) = (76, 24);
+
+/// The comments box: the thread's rows, and the thread itself.
+///
+/// The last two rows inside the border are the rule and the line being typed.
+fn comment_thread(model: &Model, state: &CommentsState, inner: Rect) -> (Rect, Vec<Line<'static>>) {
+    let area = Rect {
+        height: inner.height.saturating_sub(2),
+        ..inner
+    };
+    let lines = model
+        .data
+        .tasks
+        .iter()
+        .find(|task| task.id == state.task)
+        .map(|task| comment_lines(model, task, area.width.saturating_sub(2)))
+        .unwrap_or_default();
+    (area, lines)
+}
+
+/// The furthest the open comments box can scroll up, or 0 when it is not open.
+#[must_use]
+pub(crate) fn comments_max_scroll(model: &Model) -> u16 {
+    let Some(Modal::Comments(state)) = model.modals.last() else {
+        return 0;
+    };
+    let (width, height) = model.size;
+    let screen = Rect::new(0, 0, width, height);
+    let inner = Block::bordered().inner(centered(screen, COMMENTS_SIZE.0, COMMENTS_SIZE.1));
+    let (area, lines) = comment_thread(model, state, inner);
+    u16::try_from(lines.len().saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX)
+}
+
+fn comments_body(model: &Model, state: &CommentsState, frame: &mut Frame, inner: Rect) {
+    let theme = model.theme;
+    let (area, lines) = comment_thread(model, state, inner);
+    if lines.is_empty() {
+        // A count of `None` is a task the server has never described the comments of.
+        let told = model
+            .data
+            .tasks
+            .iter()
+            .any(|task| task.id == state.task && task.comment_count.is_some());
+        let empty = if told {
+            "No comments yet"
+        } else {
+            "No comments received. If this stays after a sync, your API token may lack the \
+             tasks_comments permission."
+        };
+        let empty: Vec<Line<'static>> = rows::wrap(empty, area.width.saturating_sub(2), 4)
+            .into_iter()
+            .map(|line| Line::from(Span::styled(format!(" {line}"), theme.muted())))
+            .collect();
+        frame.render_widget(Paragraph::new(empty), area);
+    }
+    let most = lines.len().saturating_sub(usize::from(area.height));
+    let from = most.saturating_sub(usize::from(state.up));
+    let shown: Vec<Line<'static>> = lines.into_iter().skip(from).collect();
+    frame.render_widget(Paragraph::new(shown), area);
+
+    let field = state.input.window(inner.width.saturating_sub(2));
+    let typed = if state.input.value().is_empty() {
+        Line::from(vec![
+            Span::styled("> ", theme.accent()),
+            Span::styled("Enter:send  ↑↓:scroll  Esc:close", theme.muted()),
+        ])
+    } else {
+        input_line(&field, theme)
+    };
+    let foot = Rect {
+        y: area.bottom(),
+        height: inner.height.min(2),
+        ..inner
+    };
+    let rule = Span::styled("─".repeat(usize::from(inner.width)), theme.border());
+    frame.render_widget(Paragraph::new(vec![Line::from(rule), typed]), foot);
+    set_caret(frame, inner, inner.x + 2 + field.caret_x, foot.y + 1);
 }
 
 fn field(name: &str, value: &str, theme: Theme) -> Line<'static> {
@@ -695,6 +819,7 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
         // adding a modal is a compile error until it has been given a size.
         Modal::Search(_) | Modal::Add(_) | Modal::Due(_) => (60, 3),
         Modal::Picker(_) | Modal::Labels(_) => (60, 16),
+        Modal::Comments(_) => COMMENTS_SIZE,
         // Two fields, the line that says why the last Enter was refused, the names that
         // line cannot fit, and the border. Both hint rows are always drawn: one holds the
         // refusal when there is one, so the box does not resize under the user as they
@@ -754,6 +879,7 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
         }
         Modal::Priority(state) => priority_body(state, frame, inner, theme),
         Modal::Labels(state) => labels_body(state, frame, inner, theme),
+        Modal::Comments(state) => comments_body(model, state, frame, inner),
         Modal::LabelEdit(state) => label_edit_body(state, frame, inner, theme),
         Modal::ConfirmLabels(state) => confirm_labels_body(state, frame, inner, theme),
         Modal::QuickActions(state) => quick_actions_body(state, frame, inner, theme),

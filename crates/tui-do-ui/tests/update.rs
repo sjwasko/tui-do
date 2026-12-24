@@ -2503,6 +2503,7 @@ fn label_ids(mutation: &Mutation) -> Vec<LabelId> {
             .chain(after.labels.iter())
             .map(|l| l.id)
             .collect(),
+        Mutation::AddComment { .. } => Vec::new(),
     }
 }
 
@@ -6074,4 +6075,103 @@ fn a_dialog_opened_on_a_new_task_follows_it_when_the_store_names_it() {
         }
         other => panic!("wrong mutation: {other:?}"),
     }
+}
+
+/// `loaded`, with the comments box open on the first task and `text` typed into it.
+fn commenting(text: &str) -> Model {
+    let mut model = loaded();
+    press(&mut model, 'c');
+    for c in text.chars() {
+        press(&mut model, c);
+    }
+    model
+}
+
+#[test]
+fn a_comment_is_queued_as_html_and_shown_in_the_open_box() {
+    let mut model = commenting("a<b & c");
+    let effects = press_code(&mut model, KeyCode::Enter);
+
+    let sent = effects.iter().find_map(|effect| match effect {
+        Effect::Apply {
+            mutation: Mutation::AddComment { task, comment },
+            ..
+        } => Some((*task, comment.comment.clone())),
+        _ => None,
+    });
+    assert_eq!(
+        sent,
+        Some((TaskId(1), "<p>a&lt;b &amp; c</p>".to_string())),
+        "unescaped, the web page would drop `<b` as a tag"
+    );
+    assert_eq!(model.data.tasks[0].comments.len(), 1);
+    let Some(Modal::Comments(state)) = model.modals.last() else {
+        panic!("the box stays open");
+    };
+    assert_eq!(state.input.value(), "", "ready for the next one");
+}
+
+#[test]
+fn an_empty_comment_sends_nothing() {
+    let mut model = commenting("   ");
+    assert!(press_code(&mut model, KeyCode::Enter).is_empty());
+    assert!(model.data.tasks[0].comments.is_empty());
+}
+
+#[test]
+fn undo_reaches_past_a_comment() {
+    let mut model = commenting("hello");
+    let undo = model.undo.len();
+    press_code(&mut model, KeyCode::Enter);
+    assert_eq!(model.undo.len(), undo);
+}
+
+#[test]
+fn a_load_that_caught_the_comment_does_not_show_it_twice() {
+    let mut model = commenting("hello");
+    press_code(&mut model, KeyCode::Enter);
+    // The store's copy, which a load may return before the write is acknowledged.
+    let caught = model.data.tasks.clone();
+    answer(&mut model, caught);
+    assert_eq!(model.data.tasks[0].comments.len(), 1);
+
+    // And one that ran before the write landed keeps it on screen.
+    answer(&mut model, vec![task(1, "first")]);
+    assert_eq!(model.data.tasks[0].comments.len(), 1);
+}
+
+#[test]
+fn a_refused_comment_leaves_the_tasks_own_undo_alone() {
+    let mut model = loaded();
+    model.undo.push(Mutation::UpdateTask {
+        before: Box::new(task(1, "first")),
+        after: Box::new(task(1, "before")),
+    });
+    update(
+        &mut model,
+        Msg::Sync(SyncEvent::Rejected {
+            subject: Subject::Task(TaskId(1)),
+            kind: "add_comment".to_string(),
+            message: "no".to_string(),
+        }),
+    );
+    assert_eq!(model.undo.len(), 1);
+    let toast = model.status.toast.as_ref().unwrap();
+    assert_eq!(toast.text, "comment rejected: no");
+}
+
+#[test]
+fn undoing_a_delete_does_not_promise_the_comments_back() {
+    let mut deleted = task(1, "first");
+    deleted
+        .comments
+        .push(tui_do_core::models::TaskComment::default());
+    let inverse = Mutation::DeleteTask {
+        before: Box::new(deleted),
+    }
+    .inverse();
+    let Some(Mutation::CreateTask { task }) = inverse else {
+        panic!("a delete is undone by a create");
+    };
+    assert!(task.comments.is_empty());
 }

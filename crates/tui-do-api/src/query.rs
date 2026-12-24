@@ -41,6 +41,8 @@ pub enum Expand {
     Reactions,
     /// Include the first 50 comments of each task.
     Comments,
+    /// Include how many comments each task has.
+    CommentCount,
 }
 
 impl fmt::Display for Expand {
@@ -50,6 +52,7 @@ impl fmt::Display for Expand {
             Self::Buckets => "buckets",
             Self::Reactions => "reactions",
             Self::Comments => "comments",
+            Self::CommentCount => "comment_count",
         })
     }
 }
