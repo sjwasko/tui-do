@@ -630,6 +630,7 @@ cargo build --workspace --release         # what `tui-do` on PATH actually runs 
 cargo clippy --workspace --all-targets    # must be clean; CI runs with -D warnings
 cargo fmt --all
 cargo test --workspace
+cargo test --release -p tui-do-ui --test keys -- --ignored   # every pair of keys, 15 min
 cargo xtask fetch-spec                    # refresh spec/vikunja.json from the dev server
 scripts/test-ubuntu.sh                    # build + test in the ubuntu:26.04 container
 ```
