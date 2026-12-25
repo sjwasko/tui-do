@@ -695,9 +695,9 @@ The version lives in **seven** places — `[workspace.package] version` and the 
 path dependencies in `Cargo.toml`, which carry a literal version because `cargo-deny`'s
 `wildcards = "deny"` rejects a versionless path dependency, plus the explicit `version` in
 `crates/tui-do-api/Cargo.toml`, `crates/tui-do-core/Cargo.toml` and
-`crates/tui-do-ui/Cargo.toml`. Core and ui went to 2.x in 1.1.0 and api in 1.2.2, for
-breaking API changes, while the binary stays on 1.x, so each path dependency's version
-matches its own crate, not the workspace. The
+`crates/tui-do-ui/Cargo.toml`. Core and ui went to 2.x in 1.1.0, api in 1.2.2, and all
+three to 3.0.0 in 1.3.0, for breaking API changes, while the binary stays on 1.x, so each
+path dependency's version matches its own crate, not the workspace. The
 obvious `sed` one-liner using `|` as both delimiter and alternation **silently bumps only
 the first and exits 0** — verified 2026-09-06. Use line-addressed substitution.
 

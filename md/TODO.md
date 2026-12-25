@@ -749,12 +749,12 @@ paste, so a paste arrives as keystrokes and a pasted newline acts as Enter. Two 
    runtime effect, not `tui-do-ui` work: the terminal has to be handed over and taken back.
 2. **Readline keys in every `TextInput`:** Ctrl-W (word back), Ctrl-K (to end), Ctrl-A and
    Ctrl-E (start and end, where Ctrl-E is not already the editor), Alt-B and Alt-F (by
-   word), each per grapheme as BUG-26 requires. Plus bracketed paste in the interface, so
-   a paste lands as one insert and a pasted newline does not submit.
+   word), each per grapheme as BUG-26 requires. (Bracketed paste, once part of this item,
+   came with v1.3.0.)
 
 **15. ~~Replace `chrono`, which is unmaintained.~~** *(done 2026-12-24 on `v1.3-jiff`, for v1.3.0)*
-`jiff` took its place. The three published crates change public types, so api and ui go to
-3.0.0 and core to 3.0.0 when v1.3.0 is released. As it was raised:
+`jiff` took its place. The three published crates change public types, so api, core and ui
+go to 3.0.0 with v1.3.0. As it was raised:
 RUSTSEC-2026-0543 (`chrono`) and RUSTSEC-2026-0555 (`chrono-tz`, tests only) say nobody
 maintains them. Neither is a vulnerability and there is no version to upgrade to, but
 `cargo-deny` fails in CI until they are gone or accepted in `deny.toml`. It does not block a
@@ -1389,6 +1389,13 @@ they are commitments rather than ideas.
 Tracked in full in `bugs.md`; listed here only so this file is a complete picture.
 BUG-7 is fixed. BUG-9 needs a decision, BUG-14 needs a measurement, BUG-2 is accepted and will
 not be fixed. None are Critical.
+
+Left alone by the v1.3.0 review, 2026-12-24:
+
+- A date in the last hours of 9999-12-31 becomes 9999-12-30T22:00Z on the server when the task
+  is next edited. `jiff` has no later instant.
+- A task with more than 50 comments whose thread keeps answering 5xx stops each pull there. The
+  next pull tries again.
 
 ---
 
