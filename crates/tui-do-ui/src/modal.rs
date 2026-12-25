@@ -2180,7 +2180,29 @@ impl Modal {
     }
 
     /// React to a key.
+    ///
+    /// A letter held with Ctrl or Alt is not that letter. Esc and then a letter arrive as
+    /// Alt and the letter when they come quickly or over a slow connection, so without this
+    /// one that meant to close a box was typed into it, and Ctrl-Y answered yes.
     pub fn handle(&mut self, key: Key) -> Outcome {
+        if let KeyCode::Char(c) = key.code {
+            let no_chords = matches!(
+                self,
+                Self::Help(_)
+                    | Self::ConfirmLabels(_)
+                    | Self::QuickActions(_)
+                    | Self::KeysChanged(_)
+            );
+            // Every chord a box answers to: clear, save, edit and new.
+            let named = key.mods == KeyModifiers::CONTROL && "usen".contains(c) && !no_chords;
+            if key
+                .mods
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                && !named
+            {
+                return Outcome::Consumed;
+            }
+        }
         self.as_view_mut().handle(key)
     }
 
