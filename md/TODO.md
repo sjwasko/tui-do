@@ -794,6 +794,17 @@ The date headings take rows, so `update` counts them through `RowContext::headed
 call the renderer makes. A window always opens with its group's heading, even part way through
 the group, so a row's height does not depend on where the scrolling started.
 
+**19. ~~Resizable panes.~~** *(built 2026-12-25 on `v1.3.0-release`, for v1.3.0)*
+
+Asked for because of a pasted table 186 columns wide in a preview that stopped at 60. `>` and
+`<` move the focused pane by 5 columns, `z z` gives it the whole window, `z =` resets. Widths
+are remembered per machine (`ui.pane_widths`); full window is not.
+
+A width too big for the terminal is squeezed rather than hiding a pane. Resizing by hand while
+one is squeezed keeps the squeezed width, or it would take back the columns just given away.
+A table drawn in box characters keeps its columns where it fits, and wraps by the word where
+it does not.
+
 **7. ~~Decide: OAuth first, or keychain first.~~ Decided 2026-09-08: keychain first.**
 `tui-do login` is named and shaped now so the OAuth flow lands in it later rather than
 displacing it. OAuth is blocked on item 1 merging *and* a server carrying it being deployed,

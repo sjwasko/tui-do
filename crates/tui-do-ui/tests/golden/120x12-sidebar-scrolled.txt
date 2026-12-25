@@ -9,4 +9,4 @@
 ┃  Project 14          ┃│     Renew the passport      Project 02        Sep 23 ││ Labels   ● urgent ● backend          │
 ┃  Project 15          ┃│▌ No date 1                                           ││                                      │
 ┗━━━━━━━━━━━━━━━━━━━━━━┛╰──────────────────────────────────────────────────────╯╰──────────────────────────────────────╯
- LISTS  Tab tasks  h fold  g p go to list  n add  / search  q quit                                               ? help
+ LISTS  Tab tasks  h fold  g p go to list  n add  / search  q quit  > wider  < narrower  z z full window         ? help

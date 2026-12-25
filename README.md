@@ -67,6 +67,8 @@ Regenerate it with [`docs/demo/tui-do-agent.tape`](docs/demo/tui-do-agent.tape).
   stores, in your own colours, in process, with no external tools.
 - **Light and dark modes in three color sets**, remembered on each machine, or your
   terminal's own background.
+- **Panes you can resize** with `>` and `<`, or give the whole window with `z z`. Widths are
+  remembered on each machine.
 - **Tasks grouped by when they are due**: overdue, today, this week, later and no date.
 - **Due soon**, above your projects in the sidebar: every open task that is overdue or due
   within seven days, soonest first.
@@ -374,6 +376,9 @@ launch after upgrading lists what moved; `d` on that screen stops it appearing a
 | `z d` | Show or hide completed tasks |
 | `z t` | Light mode, dark mode, then your terminal's own colors |
 | `z c` | Color set: Vikunja blue, soft green or calm blue |
+| `>` / `<` | Widen / narrow the pane you are in |
+| `z z` | Give that pane the whole window, or go back to all of them |
+| `z =` | Ordinary pane widths |
 | `L` / `H` | Next / previous column layout |
 | `r`, `F5` | Sync: push, then fetch what changed |
 | `R` | Sync everything, so deletions made elsewhere are noticed |

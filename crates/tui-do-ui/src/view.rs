@@ -38,7 +38,9 @@ pub fn view(model: &Model, frame: &mut Frame) {
     if let Some(area) = frames.sidebar {
         draw_sidebar(model, frame, area);
     }
-    list(model, frame, &frames);
+    if !matches!(model.zoom(), Some(Focus::Sidebar | Focus::Preview)) {
+        list(model, frame, &frames);
+    }
     if let Some(area) = frames.preview {
         preview(model, frame, area);
     }
@@ -1008,7 +1010,11 @@ fn hints(model: &Model) -> Vec<(String, &'static str)> {
         // not the help modal.
         actions.push((Action::Back, "clear filter"));
     }
-    actions.extend_from_slice(match model.focus {
+    let zoomed = model.zoom().is_some();
+    if zoomed {
+        actions.push((Action::ZoomPane, "all panes"));
+    }
+    let usual: &[_] = match model.focus {
         Focus::List => &[
             (Action::AddTask, "add"),
             (Action::EditTask, "edit"),
@@ -1019,6 +1025,9 @@ fn hints(model: &Model) -> Vec<(String, &'static str)> {
             (Action::NextMode, "light/dark"),
             (Action::NextColors, "colors"),
             (Action::Quit, "quit"),
+            (Action::WidenPane, "wider"),
+            (Action::NarrowPane, "narrower"),
+            (Action::ZoomPane, "full window"),
         ],
         Focus::Sidebar => &[
             (Action::FocusNext, "tasks"),
@@ -1027,6 +1036,9 @@ fn hints(model: &Model) -> Vec<(String, &'static str)> {
             (Action::AddTask, "add"),
             (Action::Search, "search"),
             (Action::Quit, "quit"),
+            (Action::WidenPane, "wider"),
+            (Action::NarrowPane, "narrower"),
+            (Action::ZoomPane, "full window"),
         ],
         Focus::Preview => &[
             (Action::MoveDown, "scroll"),
@@ -1034,8 +1046,17 @@ fn hints(model: &Model) -> Vec<(String, &'static str)> {
             (Action::Comments, "comments"),
             (Action::OpenUrl, "open link"),
             (Action::Quit, "quit"),
+            (Action::WidenPane, "wider"),
+            (Action::NarrowPane, "narrower"),
+            (Action::ZoomPane, "full window"),
         ],
-    });
+    };
+    let resizes = [Action::WidenPane, Action::NarrowPane, Action::ZoomPane];
+    actions.extend(
+        usual
+            .iter()
+            .filter(|(action, _)| !(zoomed && resizes.contains(action))),
+    );
     actions
         .into_iter()
         .map(|(action, does)| (keys_for(action), does))

@@ -5,13 +5,14 @@
 //! state carried around a hundred fields including twenty-two `show_*_modal` booleans,
 //! which is why every modal needed a branch in a 790-line function.
 
+use ratatui::layout::Rect;
 use tui_do_core::config::columns::ColumnLayout;
 use tui_do_core::config::{Config, QuickAction, ViewConfig};
 use tui_do_core::models::{Label, Project, ProjectId, Task, TaskId, User};
 use tui_do_core::store::{Mutation, ProjectCounts, TaskSort};
 use tui_do_core::ZonedTime;
 
-use crate::geometry::{self, Frames};
+use crate::geometry::{self, Frames, Widths};
 use crate::groups::DueGroups;
 use crate::keymap::{Context, Key};
 use crate::modal::Modal;
@@ -94,6 +95,10 @@ pub struct Panes {
     pub sidebar: PaneState,
     /// The task preview.
     pub preview: PaneState,
+    /// The widths chosen for them.
+    pub widths: Widths,
+    /// The pane given the whole window. Read it through [`Model::zoom`].
+    pub zoom: Option<Focus>,
 }
 
 impl Panes {
@@ -432,12 +437,42 @@ impl Model {
     #[must_use]
     pub fn frames(&self) -> Frames {
         let (width, height) = self.size;
-        geometry::frames(
+        let frames = geometry::frames(
             width,
             height,
             self.panes.sidebar_wanted(width),
             self.preview_wanted(),
-        )
+            self.panes.widths,
+        );
+        let whole = Rect {
+            x: 0,
+            width,
+            ..frames.list
+        };
+        // Behind a zoomed sidebar or preview the list keeps its place, undrawn, so its
+        // scroll position is still right when it comes back.
+        let (sidebar, list, preview) = match self.zoom() {
+            None => return frames,
+            Some(Focus::Sidebar) => (Some(whole), frames.list, None),
+            Some(Focus::List) => (None, whole, None),
+            Some(Focus::Preview) => (None, frames.list, Some(whole)),
+        };
+        Frames {
+            sidebar,
+            list,
+            preview,
+            ..frames
+        }
+    }
+
+    /// The pane that has the whole window, if one does.
+    ///
+    /// It lasts while the keyboard stays in that pane and there is something in it to show.
+    #[must_use]
+    pub fn zoom(&self) -> Option<Focus> {
+        self.panes.zoom.filter(|pane| {
+            *pane == self.focus && (*pane != Focus::Preview || self.selected_task().is_some())
+        })
     }
 
     /// How the list is divided under due-date headings, when it is.

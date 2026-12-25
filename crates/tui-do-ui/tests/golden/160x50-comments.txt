@@ -47,4 +47,4 @@
 │                              │┃                                                                         ┃│                                                   │
 │                              │┃                                                                         ┃│                                                   │
 ╰──────────────────────────────╯┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛╰───────────────────────────────────────────────────╯
- TASKS  n add  e edit  t done  d due  c comments  / search  z t light/dark  z c colors  q quit                                                           ? help
+ TASKS  n add  e edit  t done  d due  c comments  / search  z t light/dark  z c colors  q quit  > wider  < narrower  z z full window                     ? help

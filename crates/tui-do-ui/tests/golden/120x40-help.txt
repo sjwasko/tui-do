@@ -3,36 +3,36 @@
 │  All tasks         4 │┃ Pri Title                   Project              Due ┃│ Fix the token refresh that drops the │
 │  Due soon          2 │┃▌ Overdue 1                                           ┃│ cookie                               │
 │  Fa┏ Keys ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓     │
-│ Pro┃Navigation                                             Tasks                                               ┃     │
-│▾ Ho┃  j / ↓       Move down                                  n           Add a task                            ┃     │
-│    ┃  k / ↑       Move up                                    e           Edit the selected task                ┃     │
-│  Wo┃  C-d / PgDn  Page down                                  t           Mark done, or not done                ┃     │
-│    ┃  C-u / PgUp  Page up                                    p           Set priority                          ┃     │
-│    ┃  g g / Home  Jump to the top                            d           Set the due date                      ┃e    │
-│    ┃  G / End     Jump to the bottom                         o           Open a link in the selected task      ┃     │
-│    ┃  Tab         Focus the next pane                        m           Move to another project               ┃     │
-│    ┃  S-Tab       Focus the previous pane                    l           Add or remove labels                  ┃     │
-│    ┃  Esc         Back to the list, then out of a search     c           Read or add comments                  ┃     │
-│    ┃  g p         Go to a project                            Space       Configured quick actions              ┃     │
-│    ┃  g a         Go to a label                              x / Del     Delete the task                       ┃     │
-│    ┃  /           Search the current list                    U           Undo the last change                  ┃     │
-│    ┃  Enter       Open the selected task                     C-r         Redo                                  ┃     │
-│    ┃  u           Open the task's project                                                                      ┃     │
-│    ┃                                                       View                                                ┃     │
-│    ┃                                                         z s         Show or hide the sidebar              ┃     │
-│    ┃                                                         z p         Show or hide the preview pane         ┃     │
-│    ┃                                                         z d         Show or hide completed tasks          ┃     │
-│    ┃                                                         z t         Light, dark or terminal colors        ┃     │
-│    ┃                                                         z c         Color set: blue, green or calm        ┃     │
-│    ┃                                                         L           Next column layout                    ┃     │
-│    ┃                                                         H           Previous column layout                ┃     │
-│    ┃                                                                                                           ┃     │
-│    ┃                                                       Application                                         ┃     │
-│    ┃                                                         r / F5      Sync changes                          ┃     │
+│ Pro┃Navigation                                             View                                                ┃     │
+│▾ Ho┃  j / ↓       Move down                                  z s         Show or hide the sidebar              ┃     │
+│    ┃  k / ↑       Move up                                    z p         Show or hide the preview pane         ┃     │
+│  Wo┃  C-d / PgDn  Page down                                  z d         Show or hide completed tasks          ┃     │
+│    ┃  C-u / PgUp  Page up                                    z t         Light, dark or terminal colors        ┃     │
+│    ┃  g g / Home  Jump to the top                            z c         Color set: blue, green or calm        ┃e    │
+│    ┃  G / End     Jump to the bottom                         >           Widen this pane                       ┃     │
+│    ┃  Tab         Focus the next pane                        <           Narrow this pane                      ┃     │
+│    ┃  S-Tab       Focus the previous pane                    z z         This pane in the full window, or all  ┃     │
+│    ┃  Esc         Back to the list, then out of a search     z =         Ordinary pane widths                  ┃     │
+│    ┃  g p         Go to a project                            L           Next column layout                    ┃     │
+│    ┃  g a         Go to a label                              H           Previous column layout                ┃     │
+│    ┃  /           Search the current list                                                                      ┃     │
+│    ┃  Enter       Open the selected task                   Application                                         ┃     │
+│    ┃  u           Open the task's project                    r / F5      Sync changes                          ┃     │
 │    ┃                                                         R           Sync everything                       ┃     │
-│    ┃                                                         :           Run a command by name                 ┃     │
-│    ┃                                                         ?           Show this help                        ┃     │
-│    ┃                                                         q / C-c     Quit                                  ┃     │
+│    ┃Tasks                                                    :           Run a command by name                 ┃     │
+│    ┃  n           Add a task                                 ?           Show this help                        ┃     │
+│    ┃  e           Edit the selected task                     q / C-c     Quit                                  ┃     │
+│    ┃  t           Mark done, or not done                                                                       ┃     │
+│    ┃  p           Set priority                                                                                 ┃     │
+│    ┃  d           Set the due date                                                                             ┃     │
+│    ┃  o           Open a link in the selected task                                                             ┃     │
+│    ┃  m           Move to another project                                                                      ┃     │
+│    ┃  l           Add or remove labels                                                                         ┃     │
+│    ┃  c           Read or add comments                                                                         ┃     │
+│    ┃  Space       Configured quick actions                                                                     ┃     │
+│    ┃  x / Del     Delete the task                                                                              ┃     │
+│    ┃  U           Undo the last change                                                                         ┃     │
+│    ┃  C-r         Redo                                                                                         ┃     │
 │    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     │
 │                      │┃                                                      ┃│                                      │
 │                      │┃                                                      ┃│                                      │

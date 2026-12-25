@@ -206,6 +206,14 @@ pub enum Action {
     NextMode,
     /// The next set of colours.
     NextColors,
+    /// Widen the focused pane.
+    WidenPane,
+    /// Narrow the focused pane.
+    NarrowPane,
+    /// Give the focused pane the whole window, or give it back.
+    ZoomPane,
+    /// Go back to the ordinary pane widths.
+    ResetWidths,
     /// Switch to the next column layout.
     NextLayout,
     /// Switch to the previous column layout.
@@ -496,6 +504,34 @@ pub const KEYMAP: &[Binding] = &[
         context: Context::Global,
         group: Group::View,
         doc: "Color set: blue, green or calm",
+    },
+    Binding {
+        keys: &[chord![Key::char('>')]],
+        action: Action::WidenPane,
+        context: Context::Global,
+        group: Group::View,
+        doc: "Widen this pane",
+    },
+    Binding {
+        keys: &[chord![Key::char('<')]],
+        action: Action::NarrowPane,
+        context: Context::Global,
+        group: Group::View,
+        doc: "Narrow this pane",
+    },
+    Binding {
+        keys: &[chord![Key::char('z'), Key::char('z')]],
+        action: Action::ZoomPane,
+        context: Context::Global,
+        group: Group::View,
+        doc: "This pane in the full window, or all",
+    },
+    Binding {
+        keys: &[chord![Key::char('z'), Key::char('=')]],
+        action: Action::ResetWidths,
+        context: Context::Global,
+        group: Group::View,
+        doc: "Ordinary pane widths",
     },
     Binding {
         keys: &[chord![Key::char('L')]],

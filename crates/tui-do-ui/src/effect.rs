@@ -57,6 +57,9 @@ pub enum Effect {
     /// Remember the set of colours for the next launch.
     RememberColors(crate::theme::ColorSet),
 
+    /// Remember the pane widths for the next launch.
+    RememberWidths(crate::geometry::Widths),
+
     /// Remember not to show the key-change notice at startup again.
     DismissKeysNotice,
 

@@ -6424,3 +6424,195 @@ fn z_t_goes_light_then_dark_then_back_and_remembers_each() {
     let toast = model.status.toast.as_ref().unwrap();
     assert!(toast.text.contains("no color"), "{}", toast.text);
 }
+
+#[test]
+fn angle_brackets_resize_the_focused_pane_and_remember_it() {
+    let mut model = loaded();
+    let widths = |model: &Model| {
+        let frames = model.frames();
+        let side = |pane: Option<ratatui::layout::Rect>| pane.map_or(0, |pane| pane.width);
+        (
+            side(frames.sidebar),
+            frames.list.width,
+            side(frames.preview),
+        )
+    };
+    assert_eq!(widths(&model), (32, 75, 53));
+
+    // The list trades with the preview first.
+    let effects = press(&mut model, '<');
+    assert_eq!(widths(&model), (32, 70, 58));
+    assert!(
+        matches!(effects[..], [Effect::RememberWidths(w)] if w.preview == Some(58) && w.sidebar.is_none())
+    );
+    press(&mut model, '>');
+    assert_eq!(widths(&model), (32, 75, 53));
+
+    model.focus = Focus::Preview;
+    press(&mut model, '>');
+    assert_eq!(widths(&model), (32, 70, 58));
+    model.focus = Focus::Sidebar;
+    press(&mut model, '<');
+    assert_eq!(widths(&model), (27, 75, 58));
+
+    // Every pane stops at a limit, says so, and asks for nothing to be saved.
+    for (focus, key, limit) in [
+        (Focus::Sidebar, '<', (16, 86, 58)),
+        (Focus::Preview, '>', (16, 30, 114)),
+        (Focus::List, '>', (16, 120, 24)),
+        (Focus::Sidebar, '>', (106, 30, 24)),
+        (Focus::List, '>', (16, 120, 24)),
+    ] {
+        model.focus = focus;
+        for _ in 0..40 {
+            press(&mut model, key);
+        }
+        assert_eq!(widths(&model), limit, "{focus:?} {key}");
+        assert!(press(&mut model, key).is_empty());
+        let said = &model.status.toast.as_ref().unwrap().text;
+        assert!(said.starts_with("As "), "{said}");
+    }
+
+    press(&mut model, 'z');
+    let effects = press(&mut model, '=');
+    assert_eq!(widths(&model), (32, 75, 53));
+    assert!(matches!(effects[..], [Effect::RememberWidths(w)] if w == Default::default()));
+}
+
+#[test]
+fn a_chosen_width_is_squeezed_by_a_small_window_and_comes_back() {
+    let mut model = loaded();
+    update(&mut model, Msg::Resize(308, 40));
+    model.panes.widths.preview = Some(192);
+    assert_eq!(model.frames().preview.unwrap().width, 192);
+    update(&mut model, Msg::Resize(160, 40));
+    assert_eq!(model.frames().list.width, 30);
+    update(&mut model, Msg::Resize(308, 40));
+    assert_eq!(model.frames().preview.unwrap().width, 192);
+
+    // Narrowing the sidebar beside a squeezed preview gives the columns to the list.
+    update(&mut model, Msg::Resize(160, 40));
+    model.focus = Focus::Sidebar;
+    press(&mut model, '<');
+    assert_eq!(model.frames().list.width, 35);
+}
+
+#[test]
+fn z_z_gives_a_pane_the_window_until_the_keyboard_leaves_it() {
+    let mut model = loaded();
+    let before = model.frames();
+    for focus in [Focus::Sidebar, Focus::List, Focus::Preview] {
+        for leave in [KeyCode::Esc, KeyCode::Tab, KeyCode::Char('z')] {
+            model.focus = focus;
+            press(&mut model, 'z');
+            assert!(press(&mut model, 'z').is_empty(), "nothing to remember");
+            let frames = model.frames();
+            let pane = match focus {
+                Focus::Sidebar => frames.sidebar.unwrap(),
+                Focus::List => frames.list,
+                Focus::Preview => frames.preview.unwrap(),
+            };
+            assert_eq!((pane.x, pane.width), (0, 160), "{focus:?}");
+            assert!(press(&mut model, '>').is_empty(), "no edge to move");
+            if focus == Focus::Sidebar {
+                let drawn = screen_text(&model, ratatui::layout::Rect::new(0, 0, 160, 40));
+                assert!(!drawn.contains(&"second".to_string()), "the list is hidden");
+            }
+
+            if leave == KeyCode::Char('z') {
+                press(&mut model, 'z');
+            }
+            press_code(&mut model, leave);
+            assert_eq!(model.zoom(), None);
+            assert_eq!(model.frames(), before, "{focus:?} {leave:?}");
+            assert_eq!(model.focus == focus, leave != KeyCode::Tab);
+        }
+    }
+
+    // The task it was showing goes away: the list comes back rather than a blank screen.
+    model.focus = Focus::Preview;
+    press(&mut model, 'z');
+    press(&mut model, 'z');
+    answer(&mut model, Vec::new());
+    assert_eq!((model.zoom(), model.focus), (None, Focus::List));
+    assert!(model.panes.zoom.is_none());
+
+    // One pane on screen already has everything.
+    update(&mut model, Msg::Resize(60, 30));
+    press(&mut model, 'z');
+    press(&mut model, 'z');
+    assert_eq!(model.zoom(), None);
+}
+
+#[test]
+fn the_selection_stays_on_screen_while_the_list_changes_width() {
+    let mut model = loaded();
+    for column in model.layouts.iter_mut().flat_map(|l| &mut l.columns) {
+        column.wrap = true;
+    }
+    let long = "fits on one line until the list is narrow";
+    answer(
+        &mut model,
+        (1..=60)
+            .map(|id| task(id, &format!("t{id} {long}")))
+            .collect(),
+    );
+    press(&mut model, 'G');
+    for key in ['<', '<', '<', '<', '<', '<', '<', '<', '<', '>', '>', '>'] {
+        press(&mut model, key);
+        assert!(on_screen(&model).contains(&"t60".to_string()), "{key}");
+    }
+    press(&mut model, 'z');
+    press(&mut model, 'z');
+    assert!(on_screen(&model).contains(&"t60".to_string()));
+    let footer = |model: &Model| screen_text(model, model.frames().status).join(" ");
+    let hints = footer(&model);
+    assert!(hints.contains("z z all panes"), "{hints}");
+    assert!(
+        !hints.contains("full window") && !hints.contains("wider"),
+        "{hints}"
+    );
+    press_code(&mut model, KeyCode::Esc);
+    assert!(on_screen(&model).contains(&"t60".to_string()));
+
+    // Showing a pane again takes its columns from the list as well.
+    press(&mut model, 'z');
+    press(&mut model, 'p');
+    model.panes.widths.preview = Some(192);
+    for key in ['g', 'g', 'G'] {
+        press(&mut model, key);
+    }
+    press(&mut model, 'z');
+    press(&mut model, 'z');
+    for key in ['s', 'p'] {
+        press(&mut model, 'z');
+        press(&mut model, key);
+        assert!(on_screen(&model).contains(&"t60".to_string()), "z {key}");
+    }
+}
+
+/// Every word drawn in the task list.
+fn on_screen(model: &Model) -> Vec<String> {
+    screen_text(model, model.frames().list)
+}
+
+/// Every word drawn in `area`, from the screen itself.
+fn screen_text(model: &Model, area: ratatui::layout::Rect) -> Vec<String> {
+    let (width, height) = model.size;
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| tui_do_ui::view(model, frame))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    (area.top()..area.bottom())
+        .flat_map(|y| {
+            let row: String = (area.left()..area.right())
+                .map(|x| buffer[(x, y)].symbol())
+                .collect();
+            row.split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}

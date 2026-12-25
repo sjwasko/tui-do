@@ -21,6 +21,48 @@ pub const COMPACT_HEIGHT: u16 = 8;
 /// The status line.
 pub const STATUS_HEIGHT: u16 = 1;
 
+/// The narrowest task list worth drawing.
+pub const LIST_MIN: u16 = 30;
+
+/// The narrowest the sidebar can be made by hand.
+pub const SIDEBAR_MIN: u16 = 16;
+
+/// The narrowest the preview can be made by hand.
+pub const PREVIEW_MIN: u16 = 24;
+
+/// How many columns one press of `>` or `<` moves an edge.
+pub const RESIZE_STEP: u16 = 5;
+
+/// The widths the user chose, where they chose any. `None` follows the terminal.
+///
+/// The list has none of its own: it is whatever the other two leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Widths {
+    /// The project tree's.
+    pub sidebar: Option<u16>,
+    /// The task preview's.
+    pub preview: Option<u16>,
+}
+
+impl Widths {
+    /// Read back what [`Display`](std::fmt::Display) wrote. Anything else is no choice.
+    #[must_use]
+    pub fn parse(value: &str) -> Self {
+        let mut widths = value.split(' ').map(|width| width.parse().ok());
+        Self {
+            sidebar: widths.next().flatten(),
+            preview: widths.next().flatten(),
+        }
+    }
+}
+
+impl std::fmt::Display for Widths {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = |width: Option<u16>| width.map_or_else(|| "-".to_string(), |w| w.to_string());
+        write!(f, "{} {}", text(self.sidebar), text(self.preview))
+    }
+}
+
 /// Where everything is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Frames {
@@ -106,11 +148,11 @@ pub fn preview_width(total: u16) -> u16 {
 /// The optional panes are dropped in order — preview first, then sidebar — if the
 /// remaining width would leave the list unusable, so a very narrow terminal degrades to
 /// the list rather than to three unreadable columns.
+///
+/// Whether a pane shows is decided at its ordinary width, so a chosen one can never hide
+/// it: a choice too wide for this terminal is squeezed, and comes back when there is room.
 #[must_use]
-pub fn frames(width: u16, height: u16, sidebar: bool, preview: bool) -> Frames {
-    /// The narrowest task list worth drawing.
-    const LIST_MIN: u16 = 30;
-
+pub fn frames(width: u16, height: u16, sidebar: bool, preview: bool, widths: Widths) -> Frames {
     // The status row is claimed first and always sits on the frame's last row. It holds
     // every prompt and the caret that goes with it; at heights 1-2 it was placed below a
     // full header, which is below the frame, so a prompt drew nowhere and the caret went
@@ -122,32 +164,30 @@ pub fn frames(width: u16, height: u16, sidebar: bool, preview: bool) -> Frames {
     let body_height = height.saturating_sub(body_top + status_height);
     let status = Rect::new(0, body_top + body_height, width, status_height);
 
-    let mut left = 0;
-    let mut remaining = width;
+    let sidebar = sidebar && width.saturating_sub(sidebar_width(width)) >= LIST_MIN;
+    let taken = if sidebar { sidebar_width(width) } else { 0 };
+    let preview = preview && width.saturating_sub(taken + preview_width(width)) >= LIST_MIN;
 
-    let sidebar_rect = if sidebar && remaining.saturating_sub(sidebar_width(width)) >= LIST_MIN {
-        let w = sidebar_width(width);
-        let rect = Rect::new(left, body_top, w, body_height);
-        left += w;
-        remaining -= w;
-        Some(rect)
+    let left = if sidebar {
+        let beside = LIST_MIN + if preview { PREVIEW_MIN } else { 0 };
+        let wanted = widths.sidebar.unwrap_or_else(|| sidebar_width(width));
+        wanted.clamp(SIDEBAR_MIN, width - beside)
     } else {
-        None
+        0
     };
-
-    let preview_rect = if preview && remaining.saturating_sub(preview_width(width)) >= LIST_MIN {
-        let w = preview_width(width);
-        remaining -= w;
-        Some(Rect::new(left + remaining, body_top, w, body_height))
+    let right = if preview {
+        let wanted = widths.preview.unwrap_or_else(|| preview_width(width));
+        wanted.clamp(PREVIEW_MIN, width - left - LIST_MIN)
     } else {
-        None
+        0
     };
+    let column = |x, width| Rect::new(x, body_top, width, body_height);
 
     Frames {
         header,
-        sidebar: sidebar_rect,
-        list: Rect::new(left, body_top, remaining, body_height),
-        preview: preview_rect,
+        sidebar: sidebar.then(|| column(0, left)),
+        list: column(left, width - left - right),
+        preview: preview.then(|| column(width - right, right)),
         status,
     }
 }
@@ -159,7 +199,7 @@ mod tests {
 
     #[test]
     fn the_panes_tile_the_body_without_overlapping() {
-        let frames = frames(160, 50, true, true);
+        let frames = frames(160, 50, true, true, Widths::default());
         let sidebar = frames.sidebar.unwrap();
         let preview = frames.preview.unwrap();
         assert_eq!(sidebar.x, 0);
@@ -177,7 +217,7 @@ mod tests {
         // Asked for both panes, but a sidebar here would leave the list unreadable. This
         // is the floor under `PaneState`'s own hard minimum, not a duplicate of it: this
         // one holds however the booleans were arrived at.
-        let frames = frames(45, 20, true, true);
+        let frames = frames(45, 20, true, true, Widths::default());
         assert!(frames.sidebar.is_none());
         assert!(frames.preview.is_none());
         assert_eq!(frames.list.width, 45);
@@ -185,19 +225,19 @@ mod tests {
 
     #[test]
     fn the_preview_yields_before_the_sidebar_does() {
-        let frames = frames(75, 30, true, true);
+        let frames = frames(75, 30, true, true, Widths::default());
         assert!(frames.sidebar.is_some());
         assert!(frames.preview.is_none());
     }
 
     #[test]
     fn the_rows_are_the_box_less_its_border_and_headings() {
-        let wide = frames(120, 40, false, false);
+        let wide = frames(120, 40, false, false, Widths::default());
         assert_eq!(wide.list_body().height, 40 - 1 - 1 - 2 - 1);
         assert_eq!(wide.list_text_width(), 120 - 2 - 2);
 
         // A phone spends no rows on the strip or the headings.
-        let phone = frames(45, 20, false, false);
+        let phone = frames(45, 20, false, false, Widths::default());
         assert!(phone.compact());
         assert_eq!(phone.list_heading().height, 0);
         assert_eq!(phone.list_body().height, 20 - 1 - 2);
@@ -207,10 +247,46 @@ mod tests {
     fn no_size_is_too_small_to_lay_out() {
         for width in 0..12 {
             for height in 0..12 {
-                let frames = frames(width, height, true, true);
+                let frames = frames(width, height, true, true, Widths::default());
                 assert!(frames.list_body().bottom() <= height.max(1) + 1);
                 assert!(frames.status.bottom() <= height);
             }
+        }
+    }
+
+    #[test]
+    fn a_chosen_width_never_hides_a_pane_or_crushes_the_list() {
+        for width in 0..400 {
+            let plain = frames(width, 30, true, true, Widths::default());
+            for chosen in [0, 1, 40, 192, u16::MAX] {
+                let widths = Widths {
+                    sidebar: Some(chosen),
+                    preview: Some(chosen),
+                };
+                let sized = frames(width, 30, true, true, widths);
+                assert_eq!(sized.sidebar.is_some(), plain.sidebar.is_some());
+                assert_eq!(sized.preview.is_some(), plain.preview.is_some());
+                let side = sized.sidebar.map_or(0, |pane| pane.width);
+                let right = sized.preview.map_or(0, |pane| pane.width);
+                assert_eq!(side + sized.list.width + right, width);
+                if sized.sidebar.is_some() {
+                    assert!(side >= SIDEBAR_MIN && sized.list.width >= LIST_MIN);
+                }
+                if sized.preview.is_some() {
+                    assert!(right >= PREVIEW_MIN && sized.list.width >= LIST_MIN);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn chosen_widths_read_back_as_written() {
+        for (sidebar, preview) in [(None, None), (Some(20), None), (None, Some(192))] {
+            let widths = Widths { sidebar, preview };
+            assert_eq!(Widths::parse(&widths.to_string()), widths);
+        }
+        for junk in ["", "wide", "-5 x", "99999999 -"] {
+            assert_eq!(Widths::parse(junk), Widths::default(), "{junk:?}");
         }
     }
 }

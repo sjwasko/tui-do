@@ -30,10 +30,11 @@ use tui_do_api::Client;
 use tui_do_core::models::ProjectId;
 use tui_do_core::store::{
     refused_create, LabelFilter, LabelSort, Mutation, ProjectFilter, ProjectSort, Subject,
-    COLOR_MODE, COLOR_SET, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL,
+    COLOR_MODE, COLOR_SET, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL, PANE_WIDTHS,
 };
 use tui_do_core::sync::Reach;
 use tui_do_core::{Config, Store, Sync, SyncEvent};
+use tui_do_ui::geometry::Widths;
 use tui_do_ui::modal::KeysChangedState;
 use tui_do_ui::model::landing_scope;
 use tui_do_ui::model::UrlAction;
@@ -123,6 +124,7 @@ pub async fn run(config: Config, config_path: std::path::PathBuf) -> anyhow::Res
     model.theme = Theme::new(color_depth())
         .with_mode(remembered_mode(&store).await)
         .with_colors(remembered_colors(&store).await);
+    model.panes.widths = remembered_widths(&store).await;
     model.url_action = url_action();
     model.version = crate::VERSION.to_string();
     if keys_notice_owed(&store).await {
@@ -642,6 +644,16 @@ fn perform(effect: Effect, store: &Store, sync: Option<&Arc<Sync>>, tx: &LoopTx)
             spawn_effect(tx.clone(), async move {
                 // As above, for `z c`.
                 let _ = store.set_state(COLOR_SET, colors.as_str()).await;
+            });
+        }
+        Effect::RememberWidths(widths) => {
+            // Coalesced because a held `>` asks many times a second, and the last must win.
+            let store = store.clone();
+            coalesce::coalesced(&tx.reads.widths, tx, widths, move |widths| {
+                let store = store.clone();
+                async move {
+                    let _ = store.set_state(PANE_WIDTHS, &widths.to_string()).await;
+                }
             });
         }
         Effect::DismissKeysNotice => {
@@ -1377,6 +1389,12 @@ async fn remembered_mode(store: &Store) -> Mode {
 async fn remembered_colors(store: &Store) -> ColorSet {
     let value = store.state(COLOR_SET).await.ok().flatten();
     value.map_or_else(ColorSet::default, |value| ColorSet::parse(&value))
+}
+
+/// The pane widths the user last chose, where they chose any.
+async fn remembered_widths(store: &Store) -> Widths {
+    let value = store.state(PANE_WIDTHS).await.ok().flatten();
+    value.map_or_else(Widths::default, |value| Widths::parse(&value))
 }
 
 /// The release that moved the keys. Pinned rather than read from `CARGO_PKG_VERSION`,
@@ -2516,6 +2534,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(remembered_colors(&store).await, ColorSet::Green);
+
+        assert_eq!(remembered_widths(&store).await, Widths::default());
+        store.set_state(PANE_WIDTHS, "- 192").await.unwrap();
+        assert_eq!(remembered_widths(&store).await.preview, Some(192));
     }
 
     /// The key-change notice is for upgraders only, and `d` turns it off for good.

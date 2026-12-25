@@ -17,7 +17,7 @@ use tui_do_core::SyncEvent;
 use tui_do_core::ZonedTime;
 
 use crate::effect::Effect;
-use crate::geometry;
+use crate::geometry::{self, Widths};
 use crate::keymap::{resolve, Action, Key, Resolved, KEYMAP};
 use crate::modal::{
     split_label_names, Candidate, CommentsState, ConfirmLabelsState, DueState, EditDraft,
@@ -35,6 +35,15 @@ use crate::urls;
 
 /// Apply a message.
 pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
+    let effects = on_msg(model, msg);
+    // The keyboard left the pane that had the whole window, or its task went away.
+    if model.panes.zoom != model.zoom() {
+        unzoom(model);
+    }
+    effects
+}
+
+fn on_msg(model: &mut Model, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::Key(event) => match Key::from_event(event) {
             Some(key) => on_key(model, key),
@@ -764,7 +773,7 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ToggleSidebar => {
             let showing = model.sidebar_showing();
             model.panes.sidebar = model.panes.sidebar.toggled(showing);
-            settle_focus(model);
+            unzoom(model);
             if !showing && !model.sidebar_showing() {
                 model.toast(Toast::info(no_room(Pane::Sidebar, model)));
             }
@@ -773,7 +782,7 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::TogglePreview => {
             let showing = model.preview_showing();
             model.panes.preview = model.panes.preview.toggled(showing);
-            settle_focus(model);
+            unzoom(model);
             if !showing && !model.preview_showing() {
                 let reason = if model.selected_task().is_none() {
                     "No task selected to preview".to_string()
@@ -783,6 +792,18 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
                 model.toast(Toast::info(reason));
             }
             Vec::new()
+        }
+        Action::WidenPane => resize_pane(model, true),
+        Action::NarrowPane => resize_pane(model, false),
+        Action::ZoomPane => {
+            zoom_pane(model);
+            Vec::new()
+        }
+        Action::ResetWidths => {
+            model.panes.widths = Widths::default();
+            unzoom(model);
+            model.toast(Toast::info("Ordinary pane widths"));
+            vec![Effect::RememberWidths(model.panes.widths)]
         }
         Action::ToggleDoneTasks => {
             model.query.include_done = !model.query.include_done;
@@ -1202,6 +1223,87 @@ fn next_colors(model: &mut Model) -> Vec<Effect> {
         ColorSet::Calm => "Calm blue",
     }));
     vec![Effect::RememberColors(colors)]
+}
+
+/// Move the focused pane's edge by one step, taking the columns from the task list or
+/// giving them to it. The list itself trades with the preview first, then the sidebar.
+fn resize_pane(model: &mut Model, wider: bool) -> Vec<Effect> {
+    use geometry::{LIST_MIN, PREVIEW_MIN, RESIZE_STEP, SIDEBAR_MIN};
+
+    if model.zoom().is_some() {
+        model.toast(Toast::info("Full window: press z z for all panes first"));
+        return Vec::new();
+    }
+    let frames = model.frames();
+    let sidebar = frames.sidebar.map(|pane| pane.width);
+    let preview = frames.preview.map(|pane| pane.width);
+    if sidebar.is_none() && preview.is_none() {
+        model.toast(Toast::info("No other pane to trade columns with"));
+        return Vec::new();
+    }
+    let spare = frames.list.width.saturating_sub(LIST_MIN);
+    let grown = |width: u16| width + spare.min(RESIZE_STEP);
+    let shrunk = |width: u16, min: u16| width.saturating_sub(RESIZE_STEP).max(min);
+
+    let (mut new_sidebar, mut new_preview) = (sidebar, preview);
+    match (model.focus, wider) {
+        (Focus::Sidebar, true) => new_sidebar = sidebar.map(grown),
+        (Focus::Sidebar, false) => new_sidebar = sidebar.map(|w| shrunk(w, SIDEBAR_MIN)),
+        (Focus::Preview, true) => new_preview = preview.map(grown),
+        (Focus::Preview, false) => new_preview = preview.map(|w| shrunk(w, PREVIEW_MIN)),
+        (Focus::List, true) if preview.is_some_and(|w| w > PREVIEW_MIN) => {
+            new_preview = preview.map(|w| shrunk(w, PREVIEW_MIN));
+        }
+        (Focus::List, true) => new_sidebar = sidebar.map(|w| shrunk(w, SIDEBAR_MIN)),
+        (Focus::List, false) if preview.is_some() => new_preview = preview.map(grown),
+        (Focus::List, false) => new_sidebar = sidebar.map(grown),
+    }
+    if (new_sidebar, new_preview) == (sidebar, preview) {
+        let limit = if wider { "wide" } else { "narrow" };
+        model.toast(Toast::info(format!("As {limit} as this pane goes")));
+        return Vec::new();
+    }
+
+    // A pane that was not touched keeps following the terminal unless it had a width of
+    // its own; then it stays as drawn, or a squeezed one would swallow the columns.
+    let widths = &mut model.panes.widths;
+    if new_sidebar != sidebar || (widths.sidebar.is_some() && sidebar.is_some()) {
+        widths.sidebar = new_sidebar;
+    }
+    if new_preview != preview || (widths.preview.is_some() && preview.is_some()) {
+        widths.preview = new_preview;
+    }
+    let widths = model.panes.widths;
+    settle_widths(model);
+    vec![Effect::RememberWidths(widths)]
+}
+
+/// Give the focused pane the whole window, or give it back.
+fn zoom_pane(model: &mut Model) {
+    if model.zoom().is_some() {
+        unzoom(model);
+        return;
+    }
+    if !model.sidebar_showing() && !model.preview_showing() {
+        model.toast(Toast::info("This pane already has the whole window"));
+        return;
+    }
+    model.panes.zoom = Some(model.focus);
+    settle_widths(model);
+}
+
+fn unzoom(model: &mut Model) {
+    model.panes.zoom = None;
+    settle_focus(model);
+    settle_widths(model);
+}
+
+/// Put both scroll positions right after the panes changed width: titles and descriptions
+/// wrap to a different number of lines.
+fn settle_widths(model: &mut Model) {
+    keep_selection_visible(model);
+    let max = crate::view::preview_max_scroll(model);
+    model.list.preview_scroll = model.list.preview_scroll.min(max);
 }
 
 fn quit(model: &mut Model) -> Vec<Effect> {
@@ -3218,7 +3320,7 @@ fn undo_text(mutation: &Mutation) -> String {
 /// preview, and "widen the terminal" would be true but useless advice.
 fn no_room(pane: Pane, model: &Model) -> String {
     let (width, height) = model.size;
-    let alone = crate::geometry::frames(width, height, false, true);
+    let alone = geometry::frames(width, height, false, true, Widths::default());
     if pane == Pane::Preview && alone.preview.is_some() {
         return format!("No room beside the sidebar at {width} columns — hide it with z s");
     }
@@ -3245,10 +3347,14 @@ impl std::fmt::Display for Pane {
 ///
 /// Esc is the key every terminal user reaches for to undo the last narrowing, and until
 /// this existed it did nothing at all outside a modal — which reads as the interface
-/// being stuck. The ladder is: a modal (handled before this is reached), then focus, then
-/// the search filter. Nothing below that, because the next rung down would be quitting,
+/// being stuck. The ladder is: a modal (handled before this is reached), then a zoomed
+/// pane, then focus, then the search filter. Nothing below that, because the next rung down would be quitting,
 /// and Esc must never be the key that quits.
 fn back(model: &mut Model) -> Vec<Effect> {
+    if model.zoom().is_some() {
+        unzoom(model);
+        return Vec::new();
+    }
     if model.focus != Focus::List {
         model.focus = Focus::List;
         return Vec::new();
@@ -3262,6 +3368,8 @@ fn back(model: &mut Model) -> Vec<Effect> {
 
 /// Move focus to the next visible pane.
 fn cycle_focus(model: &mut Model, forward: bool) {
+    // The other panes are only there to move to once this one gives the window back.
+    unzoom(model);
     let mut panes = vec![Focus::List];
     if model.sidebar_showing() {
         panes.insert(0, Focus::Sidebar);
