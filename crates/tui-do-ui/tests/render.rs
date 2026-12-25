@@ -1108,6 +1108,43 @@ fn a_selected_row_is_one_colour_of_text_on_one_colour_of_bar() {
 }
 
 #[test]
+fn every_other_task_under_a_heading_is_striped_wherever_the_list_starts() {
+    let mut model = fixture((160, 24));
+    model.theme = Theme::new(ColorDepth::TrueColor).with_mode(Mode::Dark);
+    model.data.tasks = spread_out(6);
+    model.focus = Focus::List;
+    let body = model.frames().list_body();
+    let mut seen = std::collections::BTreeMap::new();
+    for offset in 0..12 {
+        model.list.offset = offset;
+        model.list.selected = None;
+        let mut terminal = Terminal::new(TestBackend::new(160, 24)).unwrap();
+        terminal.draw(|frame| view(&model, frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        for y in body.y..body.bottom() {
+            let text: String = (body.x..body.right())
+                .map(|x| buffer.cell((x, y)).unwrap().symbol())
+                .collect();
+            let Some(at) = text.find("Task ") else {
+                continue;
+            };
+            let id: usize = text[at + 5..at + 7].parse().unwrap();
+            let striped = Some(buffer.cell((body.x, y)).unwrap().bg) == model.theme.stripe().bg;
+            assert_eq!(
+                *seen.entry(id).or_insert(striped),
+                striped,
+                "task {id} moved"
+            );
+        }
+    }
+    assert!(seen.len() > 12);
+    for (id, striped) in seen {
+        // Six tasks to a group, the first of each on the plain page.
+        assert_eq!(striped, (id - 1) % 6 % 2 == 1, "task {id}");
+    }
+}
+
+#[test]
 fn a_selection_can_be_found_with_no_colour_at_all() {
     let theme = Theme::new(ColorDepth::None);
     assert!(theme

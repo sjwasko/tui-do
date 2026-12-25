@@ -364,18 +364,38 @@ fn list(model: &Model, frame: &mut Frame, frames: &geometry::Frames) {
     let context = row_context(model);
     let rendered = rows::render(&window, &columns, context);
 
+    // How far the first task drawn is below its heading. Counted from there rather than from
+    // the top of the screen, a task keeps its stripe while the list scrolls.
+    let tasks = &model.data.tasks;
+    let mut below = (1..=model.list.offset)
+        .rev()
+        .take_while(|at| match (tasks.get(at - 1), tasks.get(*at)) {
+            (above, Some(task)) => !context.headed(above, task),
+            _ => false,
+        })
+        .count();
+
     let mut lines: Vec<Line<'static>> = Vec::new();
     for (index, (task, row)) in window.iter().zip(&rendered).enumerate() {
         let above = index.checked_sub(1).and_then(|above| window.get(above));
         if context.headed(above, task) {
             lines.push(group_heading(model, task, body.width));
+            if above.is_some() {
+                below = 0;
+            }
         }
+        let shade = if below % 2 == 1 {
+            theme.stripe()
+        } else {
+            Style::new()
+        };
+        below += 1;
         let selected = model.list.selected == Some(row.task);
         for spans in row_lines(row, &columns) {
             lines.push(if selected {
                 highlight(spans, body.width, theme.selected(focused))
             } else {
-                bar(spans, body.width, Style::new())
+                bar(spans, body.width, shade)
             });
         }
         if lines.len() >= usize::from(body.height) {
