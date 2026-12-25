@@ -329,7 +329,7 @@ fn list(model: &Model, frame: &mut Frame, frames: &geometry::Frames) {
     if heading.height > 0 {
         let cells = columns.iter().enumerate().map(|(index, column)| {
             let text = rows::truncate(&column.heading, column.width);
-            let cell = vec![Span::styled(text, theme.heading())];
+            let cell = vec![Span::styled(text, theme.title(false))];
             align(cell, column, index + 1 == columns.len())
         });
         let line = bar(interleave(cells.collect()), heading.width, theme.panel());
