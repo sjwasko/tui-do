@@ -40,6 +40,8 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
     if model.panes.zoom != model.zoom() {
         unzoom(model);
     }
+    // Or its last task did, and the preview is not drawn without one.
+    settle_focus(model);
     effects
 }
 

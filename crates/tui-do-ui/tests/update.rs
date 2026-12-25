@@ -6616,3 +6616,11 @@ fn screen_text(model: &Model, area: ratatui::layout::Rect) -> Vec<String> {
         })
         .collect()
 }
+
+#[test]
+fn the_keyboard_leaves_the_preview_when_its_last_task_goes() {
+    let mut model = loaded();
+    model.focus = Focus::Preview;
+    answer(&mut model, Vec::new());
+    assert_eq!(model.focus, Focus::List);
+}
