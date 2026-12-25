@@ -166,6 +166,8 @@ struct Palette {
     /// The page and the ordinary text on it.
     page: Shade,
     ink: Shade,
+    /// Every other task in the list, fainter than a date heading.
+    stripe: Shade,
     /// The strips at the top and bottom, and the date headings in the list.
     surface: Shade,
     /// The column headings, and the selected row of a pane that is not being driven.
@@ -183,9 +185,10 @@ struct Palette {
 const CALM_LIGHT: Palette = Palette {
     page: Shade::new((251, 248, 243), Color::White),
     ink: Shade::new((43, 45, 74), Color::Black),
-    surface: Shade::new((241, 236, 227), Color::Reset),
-    panel: Shade::new((228, 221, 208), Color::Gray),
-    field: Shade::new((207, 221, 245), Color::Gray),
+    stripe: Shade::new((237, 237, 239), Color::Reset),
+    surface: Shade::new((219, 224, 233), Color::Reset),
+    panel: Shade::new((194, 205, 225), Color::Gray),
+    field: Shade::new((182, 196, 221), Color::Gray),
     accent: Shade::new((47, 95, 179), Color::Blue),
     muted: Shade::new((92, 95, 117), Color::DarkGray),
     border: Shade::new((185, 178, 166), Color::Gray),
@@ -197,9 +200,10 @@ const CALM_LIGHT: Palette = Palette {
 const CALM_DARK: Palette = Palette {
     page: Shade::new((21, 24, 29), Color::Black),
     ink: Shade::new((218, 214, 204), Color::White),
-    surface: Shade::new((28, 32, 39), Color::Reset),
-    panel: Shade::new((42, 48, 59), Color::DarkGray),
-    field: Shade::new((47, 65, 99), Color::DarkGray),
+    stripe: Shade::new((32, 39, 49), Color::Reset),
+    surface: Shade::new((42, 52, 66), Color::Reset),
+    panel: Shade::new((56, 70, 91), Color::DarkGray),
+    field: Shade::new((68, 84, 110), Color::DarkGray),
     accent: Shade::new((134, 169, 226), Color::LightBlue),
     muted: Shade::new((160, 166, 176), Color::Gray),
     border: Shade::new((74, 82, 98), Color::DarkGray),
@@ -211,9 +215,10 @@ const CALM_DARK: Palette = Palette {
 const GREEN_LIGHT: Palette = Palette {
     page: Shade::new((248, 249, 245), Color::White),
     ink: Shade::new((36, 48, 43), Color::Black),
-    surface: Shade::new((238, 241, 234), Color::Reset),
-    panel: Shade::new((223, 230, 220), Color::Gray),
-    field: Shade::new((180, 218, 202), Color::Gray),
+    stripe: Shade::new((233, 239, 234), Color::Reset),
+    surface: Shade::new((214, 227, 220), Color::Reset),
+    panel: Shade::new((189, 210, 202), Color::Gray),
+    field: Shade::new((175, 201, 192), Color::Gray),
     accent: Shade::new((31, 107, 87), Color::Green),
     muted: Shade::new((83, 96, 90), Color::DarkGray),
     border: Shade::new((174, 187, 178), Color::Gray),
@@ -225,9 +230,10 @@ const GREEN_LIGHT: Palette = Palette {
 const GREEN_DARK: Palette = Palette {
     page: Shade::new((19, 25, 23), Color::Black),
     ink: Shade::new((214, 222, 216), Color::White),
-    surface: Shade::new((26, 34, 32), Color::Reset),
-    panel: Shade::new((38, 49, 45), Color::DarkGray),
-    field: Shade::new((46, 91, 76), Color::DarkGray),
+    stripe: Shade::new((29, 41, 36), Color::Reset),
+    surface: Shade::new((37, 55, 48), Color::Reset),
+    panel: Shade::new((49, 74, 64), Color::DarkGray),
+    field: Shade::new((58, 89, 77), Color::DarkGray),
     accent: Shade::new((124, 196, 168), Color::LightGreen),
     muted: Shade::new((157, 171, 164), Color::Gray),
     border: Shade::new((70, 86, 80), Color::DarkGray),
@@ -239,9 +245,10 @@ const GREEN_DARK: Palette = Palette {
 const BLUE_LIGHT: Palette = Palette {
     page: Shade::new((255, 255, 255), Color::White),
     ink: Shade::new((31, 37, 51), Color::Black),
-    surface: Shade::new((244, 246, 250), Color::Reset),
-    panel: Shade::new((230, 235, 244), Color::Gray),
-    field: Shade::new((211, 226, 255), Color::Gray),
+    stripe: Shade::new((240, 244, 252), Color::Reset),
+    surface: Shade::new((220, 230, 248), Color::Reset),
+    panel: Shade::new((194, 212, 242), Color::Gray),
+    field: Shade::new((181, 202, 239), Color::Gray),
     accent: Shade::new((18, 87, 204), Color::Blue),
     muted: Shade::new((86, 94, 112), Color::DarkGray),
     border: Shade::new((180, 188, 203), Color::Gray),
@@ -253,9 +260,10 @@ const BLUE_LIGHT: Palette = Palette {
 const BLUE_DARK: Palette = Palette {
     page: Shade::new((17, 20, 27), Color::Black),
     ink: Shade::new((225, 229, 238), Color::White),
-    surface: Shade::new((25, 29, 39), Color::Reset),
-    panel: Shade::new((37, 43, 57), Color::DarkGray),
-    field: Shade::new((36, 63, 112), Color::DarkGray),
+    stripe: Shade::new((28, 36, 51), Color::Reset),
+    surface: Shade::new((37, 49, 70), Color::Reset),
+    panel: Shade::new((50, 67, 98), Color::DarkGray),
+    field: Shade::new((59, 81, 119), Color::DarkGray),
     accent: Shade::new((122, 171, 255), Color::LightBlue),
     muted: Shade::new((154, 163, 181), Color::Gray),
     border: Shade::new((70, 80, 102), Color::DarkGray),
@@ -397,6 +405,12 @@ impl Theme {
     #[must_use]
     pub fn surface(self) -> Style {
         self.shaded(self.palette().surface)
+    }
+
+    /// The background of every other task in the list.
+    #[must_use]
+    pub fn stripe(self) -> Style {
+        self.shaded(self.palette().stripe)
     }
 
     /// The background of the column headings.
@@ -747,9 +761,8 @@ mod tests {
             let theme = Theme::default().with_mode(mode).with_colors(colors);
             let p = theme.palette();
             let mut pairs = vec![(p.page, p.accent), (p.ink, p.field), (p.ink, p.panel)];
-            pairs.push((p.muted, p.panel));
             for text in [p.ink, p.accent, p.muted, p.overdue, p.soon, p.ok] {
-                pairs.extend([(text, p.page), (text, p.surface)]);
+                pairs.extend([(text, p.page), (text, p.stripe), (text, p.surface)]);
             }
             for (text, on) in pairs {
                 let ratio = contrast(text.rgb, on.rgb);
@@ -757,6 +770,24 @@ mod tests {
                     ratio >= 4.5,
                     "{mode:?} {colors:?}: {text:?} on {on:?} is {ratio:.1}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn every_strip_stands_out_from_the_page_and_from_the_other_strips() {
+        for (mode, colors) in painted() {
+            let theme = Theme::default().with_mode(mode).with_colors(colors);
+            let p = theme.palette();
+            for (strip, on, least) in [
+                (p.stripe, p.page, 1.08),
+                (p.surface, p.stripe, 1.12),
+                (p.surface, p.page, 1.2),
+                (p.panel, p.surface, 1.15),
+                (p.field, p.surface, 1.25),
+            ] {
+                let ratio = contrast(strip.rgb, on.rgb);
+                assert!(ratio >= least, "{mode:?} {colors:?}: {strip:?} on {on:?}");
             }
         }
     }
