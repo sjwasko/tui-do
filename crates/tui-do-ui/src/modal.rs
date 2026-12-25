@@ -1194,12 +1194,12 @@ pub struct CommentsState {
 }
 
 impl CommentsState {
-    /// The box for one task, showing its newest comment.
+    /// The box for one task, showing its newest comment, with `typed` on the line.
     #[must_use]
-    pub fn new(task: &Task) -> Self {
+    pub fn new(task: &Task, typed: &str) -> Self {
         Self {
             task: task.id,
-            input: TextInput::new(""),
+            input: TextInput::new(typed),
             up: 0,
             title: crate::rows::truncate(&task.title, 50),
         }
@@ -1214,9 +1214,8 @@ impl ModalView for CommentsState {
             KeyCode::Esc => return Outcome::Dismiss,
             KeyCode::Enter => {
                 let text = self.input.value().trim().to_string();
+                // `update` empties the line once the comment is taken.
                 if !text.is_empty() {
-                    self.input = TextInput::new("");
-                    self.up = 0;
                     return Outcome::Update(Submission::Comment {
                         task: self.task,
                         text,

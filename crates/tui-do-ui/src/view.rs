@@ -776,17 +776,15 @@ fn comments_body(model: &Model, state: &CommentsState, frame: &mut Frame, inner:
     let theme = model.theme;
     let (area, lines) = comment_thread(model, state, inner);
     if lines.is_empty() {
-        // A count of `None` is a task the server has never described the comments of.
-        let told = model
-            .data
-            .tasks
-            .iter()
-            .any(|task| task.id == state.task && task.comment_count.is_some());
-        let empty = if told {
-            "No comments yet"
-        } else {
-            "No comments received. If this stays after a sync, your API token may lack the \
-             tasks_comments permission."
+        let task = model.data.tasks.iter().find(|task| task.id == state.task);
+        let empty = match task.map(|task| task.comment_count) {
+            None => "This task is no longer in the list.",
+            Some(Some(_)) => "No comments yet",
+            // A task the server has never described the comments of.
+            Some(None) => {
+                "No comments received. If this stays after a sync, your API token may lack the \
+                 tasks_comments permission."
+            }
         };
         let empty: Vec<Line<'static>> = rows::wrap(empty, area.width.saturating_sub(2), 4)
             .into_iter()

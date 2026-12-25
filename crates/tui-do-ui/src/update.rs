@@ -5,6 +5,7 @@
 //! cannot touch a store — every one of those arrives as a [`Msg`] and leaves as an
 //! [`Effect`]. That is what keeps the render loop from ever blocking.
 
+use crossterm::event::KeyCode;
 use tui_do_core::config::{QuickAction, QuickActionKind};
 use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskComment, TaskId, User};
 use tui_do_core::quickadd;
@@ -21,7 +22,7 @@ use crate::keymap::{resolve, Action, Key, Resolved, KEYMAP};
 use crate::modal::{
     split_label_names, Candidate, CommentsState, ConfirmLabelsState, DueState, EditDraft,
     EditState, HelpState, LabelEditState, LabelsState, Modal, Outcome, Pending, Pick, PickerKind,
-    PickerState, Prefilled, PriorityState, QuickActionsState, SearchState, Submission,
+    PickerState, Prefilled, PriorityState, QuickActionsState, SearchState, Submission, TextInput,
 };
 use crate::model::{Focus, Model, SyncStatus, Toast, UrlAction};
 use crate::msg::Msg;
@@ -39,6 +40,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             Some(key) => on_key(model, key),
             None => Vec::new(),
         },
+        Msg::Paste(text) => on_paste(model, &text),
         Msg::Resize(width, height) => {
             model.size = (width, height);
             settle_focus(model);
@@ -53,6 +55,8 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             let new_minute = minute(&now) != minute(&model.now);
             let new_day = now.date() != model.now.date();
             model.now = now;
+            // A task that has just become overdue gets a heading, and the rows below move.
+            keep_selection_visible(model);
             if let Some(toast) = &mut model.status.toast {
                 toast.ticks = toast.ticks.saturating_sub(1);
                 if toast.ticks == 0 {
@@ -478,6 +482,23 @@ fn on_sync(model: &mut Model, event: SyncEvent) -> Vec<Effect> {
             }
             Vec::new()
         }
+        SyncEvent::CommentRefused { task, comment } => {
+            let typed = comment
+                .trim_start_matches("<p>")
+                .trim_end_matches("</p>")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&");
+            match model.modals.last_mut() {
+                Some(Modal::Comments(state))
+                    if state.task == task && state.input.value().is_empty() =>
+                {
+                    state.input = TextInput::new(typed);
+                }
+                _ => model.refused_comments.push((task, typed)),
+            }
+            Vec::new()
+        }
         SyncEvent::Rejected {
             subject,
             kind,
@@ -607,6 +628,29 @@ fn on_key(model: &mut Model, key: Key) -> Vec<Effect> {
             act(model, action)
         }
     }
+}
+
+/// Type pasted text into whatever box is open, as one line unless the field holds several.
+///
+/// With no box open it goes nowhere: as keys, its letters would be commands.
+fn on_paste(model: &mut Model, text: &str) -> Vec<Effect> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut effects = Vec::new();
+    for c in text.trim_end_matches('\n').chars() {
+        let several = match model.modals.last_mut() {
+            None => break,
+            Some(Modal::Edit(form)) => form.current().is_multiline(),
+            Some(_) => false,
+        };
+        let key = match c {
+            '\n' if several => Key::plain(KeyCode::Enter),
+            '\n' | '\t' => Key::char(' '),
+            c if c.is_control() => continue,
+            c => Key::char(c),
+        };
+        effects.extend(on_key(model, key));
+    }
+    effects
 }
 
 /// Apply what a modal decided.
@@ -878,7 +922,13 @@ fn act(model: &mut Model, action: Action) -> Vec<Effect> {
         },
         Action::Comments => match model.selected_task() {
             Some(task) => {
-                let state = CommentsState::new(task);
+                let id = task.id;
+                let refused = model.refused_comments.iter().position(|(of, _)| *of == id);
+                let typed = refused.map_or("", |at| model.refused_comments[at].1.as_str());
+                let state = CommentsState::new(task, typed);
+                if let Some(at) = refused {
+                    model.refused_comments.remove(at);
+                }
                 model.modals.push(Modal::Comments(state));
                 Vec::new()
             }
@@ -1646,6 +1696,10 @@ fn set_due(model: &mut Model, task: TaskId, due: &Prefilled) -> Vec<Effect> {
 fn add_comment(model: &mut Model, task: TaskId, text: &str) -> Vec<Effect> {
     if task_named(model, task).is_none() {
         return task_gone(model);
+    }
+    if let Some(Modal::Comments(state)) = model.modals.last_mut() {
+        state.input = TextInput::new("");
+        state.up = 0;
     }
     let text = text
         .replace('&', "&amp;")

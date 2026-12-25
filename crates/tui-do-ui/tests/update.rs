@@ -7,6 +7,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tui_do_core::config::columns::ColumnLayout;
+use tui_do_core::models::datetime::Timestamp;
 use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskId, User, UserId};
 use tui_do_core::store::{Mutation, ProjectCounts, QueueHealth, Subject, TaskCount, TaskOrder};
 use tui_do_core::sync::{Phase, PullReport, PushReport, Stage, SyncReport};
@@ -6111,6 +6112,108 @@ fn a_comment_is_queued_as_html_and_shown_in_the_open_box() {
         panic!("the box stays open");
     };
     assert_eq!(state.input.value(), "", "ready for the next one");
+}
+
+#[test]
+fn a_comment_stays_typed_when_its_task_has_left_the_list() {
+    let mut model = commenting("hello");
+    // Done or moved on another machine while the box was open.
+    answer(&mut model, vec![task(2, "second")]);
+    assert!(press_code(&mut model, KeyCode::Enter).is_empty());
+    let Some(Modal::Comments(state)) = model.modals.last() else {
+        panic!("the box stays open");
+    };
+    assert_eq!(state.input.value(), "hello");
+}
+
+#[test]
+fn a_heading_that_appears_with_time_does_not_push_the_selection_off_screen() {
+    let due = |minutes: i64| {
+        Timestamp::from(Some(
+            here().timestamp() + jiff::SignedDuration::from_mins(minutes),
+        ))
+    };
+    // One task about to be overdue, over a screenful due later today.
+    let tasks: Vec<Task> = (1..=80)
+        .map(|id| Task {
+            due_date: due(if id == 1 { 1 } else { 60 }),
+            ..task(id, "same day")
+        })
+        .collect();
+    let at = |rows: usize| {
+        let mut model = loaded();
+        answer(&mut model, tasks.clone());
+        press(&mut model, 'g');
+        press(&mut model, 'g');
+        for _ in 0..rows {
+            press_code(&mut model, KeyCode::Down);
+        }
+        model
+    };
+    let last_row = (0..80)
+        .take_while(|rows| at(*rows).list.offset == 0)
+        .last()
+        .unwrap();
+    let mut model = at(last_row);
+    update(
+        &mut model,
+        Msg::Tick(
+            here()
+                .checked_add(jiff::SignedDuration::from_mins(2))
+                .unwrap(),
+        ),
+    );
+    assert!(
+        model.list.offset > 0,
+        "row {last_row} was pushed off screen"
+    );
+}
+
+#[test]
+fn a_refused_comment_comes_back_to_be_sent_again() {
+    let refused = |text: &str| {
+        Msg::Sync(SyncEvent::CommentRefused {
+            task: TaskId(1),
+            comment: text.to_string(),
+        })
+    };
+    let typed = |model: &Model| match model.modals.last() {
+        Some(Modal::Comments(state)) => state.input.value().to_string(),
+        other => panic!("the box is not open: {other:?}"),
+    };
+    let mut model = commenting("");
+    update(&mut model, refused("<p>a&lt;b &amp; &amp;lt;</p>"));
+    assert_eq!(typed(&model), "a<b & &lt;", "into the open box");
+
+    // Not over what is being typed, and not lost for it.
+    update(&mut model, refused("<p>second</p>"));
+    assert_eq!(typed(&model), "a<b & &lt;");
+    press_code(&mut model, KeyCode::Esc);
+    press(&mut model, 'c');
+    assert_eq!(typed(&model), "second");
+    press_code(&mut model, KeyCode::Esc);
+    press(&mut model, 'c');
+    assert_eq!(typed(&model), "", "given back once");
+}
+
+#[test]
+fn a_paste_is_one_piece_of_text_and_never_commands() {
+    let mut model = commenting("");
+    let effects = update(
+        &mut model,
+        Msg::Paste("one\r\ntwo\n\tthree\u{1b}\n".to_string()),
+    );
+    assert!(effects.is_empty(), "nothing is sent until Enter");
+    let Some(Modal::Comments(state)) = model.modals.last() else {
+        panic!("the box stays open");
+    };
+    assert_eq!(state.input.value(), "one two  three");
+
+    // `x` would delete a task.
+    let mut model = loaded();
+    assert!(update(&mut model, Msg::Paste("xxq".to_string())).is_empty());
+    assert_eq!(model.data.tasks.len(), 3);
+    assert!(model.running);
 }
 
 #[test]

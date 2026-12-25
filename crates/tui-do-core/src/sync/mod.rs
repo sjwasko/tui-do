@@ -240,6 +240,15 @@ pub enum SyncEvent {
         titles: Vec<String>,
     },
 
+    /// The server refused this comment, and [`Self::Rejected`] follows to say why. The
+    /// rollback took the store's only copy of what the user wrote.
+    CommentRefused {
+        /// The task it was for.
+        task: TaskId,
+        /// The comment, as the HTML that was sent.
+        comment: String,
+    },
+
     /// The server refused a queued change, which has been rolled back.
     ///
     /// The only event the user must be shown: their edit has just disappeared from the
@@ -736,6 +745,12 @@ impl Sync {
                     self.store.discard_all(doomed).await?;
                     queue.mark_stale();
                     tracing::warn!(%subject, error = %message, "the server refused a queued change");
+                    if let Mutation::AddComment { task, comment } = &entry.mutation {
+                        self.emit(SyncEvent::CommentRefused {
+                            task: *task,
+                            comment: comment.comment.clone(),
+                        });
+                    }
                     self.emit(SyncEvent::Rejected {
                         subject,
                         kind: entry.mutation.kind().to_string(),
@@ -1093,14 +1108,18 @@ impl Sync {
                         .await;
                 }
             };
-            let found = searched(self.client.task_comments(task).await)?
-                .into_iter()
-                .find(|posted| {
-                    posted.comment == comment.comment
-                        && posted.author.as_ref().is_some_and(|author| author.id == me)
-                        && posted.created.get().is_some_and(|made| made >= since)
-                        && !held.iter().any(|known| known.id == posted.id)
-                });
+            let thread = match self.client.task_comments(task).await {
+                // The token has just said whose it is, so this is a missing permission and
+                // not a dead token. The create below meets it too, and says so.
+                Err(ApiError::Unauthorized { .. }) => Vec::new(),
+                other => searched(other)?,
+            };
+            let found = thread.into_iter().find(|posted| {
+                posted.comment == comment.comment
+                    && posted.author.as_ref().is_some_and(|author| author.id == me)
+                    && posted.created.get().is_some_and(|made| made >= since)
+                    && !held.iter().any(|known| known.id == posted.id)
+            });
             if let Some(found) = found {
                 return Ok(found);
             }

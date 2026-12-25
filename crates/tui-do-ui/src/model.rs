@@ -326,6 +326,8 @@ pub struct Model {
     /// far side of a daylight-saving change resolves at the offset in force on that date
     /// (BUG-20). Tests pin a fixed one so they do not depend on the machine's zone.
     pub now: ZonedTime,
+    /// Comments the server refused, as they were typed. `c` on the task gives one back.
+    pub refused_comments: Vec<(TaskId, String)>,
     /// Inverses of what has been done, newest last. Session-scoped: an inverse built
     /// against yesterday's state would meet a task the server has changed since, and
     /// lose in a way that is hard to explain.
@@ -409,6 +411,7 @@ impl Model {
             url_action: UrlAction::default(),
             size,
             now,
+            refused_comments: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
             default_project: config.view.default_project.clone(),

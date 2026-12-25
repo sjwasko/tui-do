@@ -3887,6 +3887,31 @@ async fn a_token_without_the_comment_permission_refuses_only_the_comment() {
 }
 
 #[tokio::test]
+async fn a_retried_comment_the_token_may_not_read_is_refused_too() {
+    // The search before a retry met the 401 first, and waiting that out held back every
+    // later change to the task.
+    let server = MockServer::start().await;
+    mount_user(&server).await;
+    Mock::given(path(format!("{API}/tasks/1/comments")))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"message": "no"})))
+        .mount(&server)
+        .await;
+    let store = Store::in_memory().unwrap();
+    store.upsert_tasks(vec![task(1, "a")]).await.unwrap();
+    let queued = store.queue(add_comment(1, "hello")).await.unwrap();
+    store.mark_sent(queued.id).await.unwrap();
+
+    let (sync, mut rx) = engine(&server, &store);
+    let report = sync.push().await.unwrap();
+
+    assert_eq!((report.rejected, report.deferred), (1, 0));
+    assert!(events(&mut rx).iter().any(|event| matches!(
+        event,
+        SyncEvent::CommentRefused { task: TaskId(1), comment } if comment.contains("hello")
+    )));
+}
+
+#[tokio::test]
 async fn a_comment_waits_when_the_token_itself_is_dead() {
     let server = MockServer::start().await;
     Mock::given(wiremock::matchers::any())

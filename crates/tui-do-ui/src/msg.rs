@@ -20,6 +20,9 @@ pub enum Msg {
     /// A key was pressed.
     Key(KeyEvent),
 
+    /// Text was pasted.
+    Paste(String),
+
     /// The terminal was resized, to these columns and rows.
     Resize(u16, u16),
 
