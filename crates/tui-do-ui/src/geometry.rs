@@ -33,7 +33,18 @@ pub const PREVIEW_MIN: u16 = 24;
 /// How many columns one press of `>` or `<` moves an edge.
 pub const RESIZE_STEP: u16 = 5;
 
-/// The widths the user chose, where they chose any. `None` follows the terminal.
+/// The edit form's width, and the lines its description gets, until the user resizes it.
+const EDIT_WIDTH: u16 = 72;
+const EDIT_LINES: u16 = 4;
+
+/// The least of each that resizing leaves.
+const EDIT_WIDTH_MIN: u16 = 40;
+const EDIT_LINES_MIN: u16 = 2;
+
+/// Everything in the edit form but the description: six one-line fields and the border.
+pub const EDIT_CHROME: u16 = 8;
+
+/// The sizes the user chose, where they chose any. `None` follows the terminal.
 ///
 /// The list has none of its own: it is whatever the other two leave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,6 +53,10 @@ pub struct Widths {
     pub sidebar: Option<u16>,
     /// The task preview's.
     pub preview: Option<u16>,
+    /// The edit form's.
+    pub edit_width: Option<u16>,
+    /// The lines the edit form gives the description.
+    pub edit_lines: Option<u16>,
 }
 
 impl Widths {
@@ -52,14 +67,62 @@ impl Widths {
         Self {
             sidebar: widths.next().flatten(),
             preview: widths.next().flatten(),
+            edit_width: widths.next().flatten(),
+            edit_lines: widths.next().flatten(),
         }
+    }
+
+    /// The edit form's width on this screen, and the lines its description gets.
+    ///
+    /// A screen too short for the ordinary form clips it, and the form scrolls.
+    #[must_use]
+    pub fn edit_size(&self, (width, height): (u16, u16)) -> (u16, u16) {
+        let most = height.saturating_sub(EDIT_CHROME).max(EDIT_LINES);
+        (
+            self.edit_width
+                .map_or(EDIT_WIDTH, |chosen| chosen.max(EDIT_WIDTH_MIN))
+                .min(width),
+            self.edit_lines
+                .map_or(EDIT_LINES, |chosen| chosen.max(EDIT_LINES_MIN))
+                .min(most),
+        )
+    }
+
+    /// Make the edit form wider or narrower by `columns`, and taller or shorter by
+    /// `lines`. A side that is not moved keeps what it had, chosen or not.
+    #[must_use]
+    pub fn resize_edit(mut self, screen: (u16, u16), columns: i16, lines: i16) -> Self {
+        let (width, height) = self.edit_size(screen);
+        let (widest, tallest) = Self {
+            edit_width: Some(u16::MAX),
+            edit_lines: Some(u16::MAX),
+            ..self
+        }
+        .edit_size(screen);
+        let moved = |now: u16, by: i16, least: u16, most: u16| {
+            now.saturating_add_signed(by).max(least.min(now)).min(most)
+        };
+        if columns != 0 {
+            self.edit_width = Some(moved(width, columns, EDIT_WIDTH_MIN, widest));
+        }
+        if lines != 0 {
+            self.edit_lines = Some(moved(height, lines, EDIT_LINES_MIN, tallest));
+        }
+        self
     }
 }
 
 impl std::fmt::Display for Widths {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let text = |width: Option<u16>| width.map_or_else(|| "-".to_string(), |w| w.to_string());
-        write!(f, "{} {}", text(self.sidebar), text(self.preview))
+        write!(
+            f,
+            "{} {} {} {}",
+            text(self.sidebar),
+            text(self.preview),
+            text(self.edit_width),
+            text(self.edit_lines)
+        )
     }
 }
 
@@ -262,6 +325,7 @@ mod tests {
                 let widths = Widths {
                     sidebar: Some(chosen),
                     preview: Some(chosen),
+                    ..Widths::default()
                 };
                 let sized = frames(width, 30, true, true, widths);
                 assert_eq!(sized.sidebar.is_some(), plain.sidebar.is_some());
@@ -282,9 +346,17 @@ mod tests {
     #[test]
     fn chosen_widths_read_back_as_written() {
         for (sidebar, preview) in [(None, None), (Some(20), None), (None, Some(192))] {
-            let widths = Widths { sidebar, preview };
+            let widths = Widths {
+                sidebar,
+                preview,
+                edit_width: preview,
+                edit_lines: sidebar,
+            };
             assert_eq!(Widths::parse(&widths.to_string()), widths);
         }
+        // Written before the edit form had a size.
+        let old = Widths::parse("- 192");
+        assert_eq!((old.preview, old.edit_width), (Some(192), None));
         for junk in ["", "wide", "-5 x", "99999999 -"] {
             assert_eq!(Widths::parse(junk), Widths::default(), "{junk:?}");
         }

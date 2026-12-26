@@ -805,6 +805,10 @@ one is squeezed keeps the squeezed width, or it would take back the columns just
 A table drawn in box characters keeps its columns where it fits, and wraps by the word where
 it does not.
 
+The edit form resizes too *(2026-12-26)*: Shift with an arrow, 10 columns or 2 description
+lines at a time, because `<` and `>` are text in it. Ctrl with an arrow is left free for
+moving by a word.
+
 **7. ~~Decide: OAuth first, or keychain first.~~ Decided 2026-09-08: keychain first.**
 `tui-do login` is named and shaped now so the OAuth flow lands in it later rather than
 displacing it. OAuth is blocked on item 1 merging *and* a server carrying it being deployed,

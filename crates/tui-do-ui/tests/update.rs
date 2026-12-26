@@ -6624,3 +6624,54 @@ fn the_keyboard_leaves_the_preview_when_its_last_task_goes() {
     answer(&mut model, Vec::new());
     assert_eq!(model.focus, Focus::List);
 }
+
+#[test]
+fn shift_and_an_arrow_resize_the_edit_form() {
+    let mut model = loaded();
+    update(&mut model, Msg::Resize(160, 40));
+    open_edit(&mut model);
+    let mut arrow = |code, times| {
+        let mut last = Vec::new();
+        for _ in 0..times {
+            last = update(
+                &mut model,
+                Msg::Key(KeyEvent::new(code, KeyModifiers::SHIFT)),
+            );
+        }
+        (model.panes.widths.edit_size(model.size), last)
+    };
+
+    let (size, effects) = arrow(KeyCode::Right, 1);
+    assert_eq!(size, (82, 4));
+    // Only the side that moved is a choice; the other still follows the default.
+    assert!(
+        matches!(effects[..], [Effect::RememberWidths(w)] if w.edit_width == Some(82) && w.edit_lines.is_none())
+    );
+    assert_eq!(arrow(KeyCode::Down, 1).0, (82, 6));
+
+    // Each side stops at a limit, and asks for nothing more to be saved.
+    for (code, limit) in [
+        (KeyCode::Right, (160, 6)),
+        (KeyCode::Down, (160, 32)),
+        (KeyCode::Left, (40, 32)),
+        (KeyCode::Up, (40, 2)),
+    ] {
+        assert_eq!(arrow(code, 40), (limit, Vec::new()), "{code:?}");
+    }
+
+    // The arrows did not reach the text, and a small window only squeezes the choice.
+    let Some(Modal::Edit(state)) = model.modals.last() else {
+        panic!("the form closed");
+    };
+    assert_eq!(state.title.value(), state.before.title);
+    model.panes.widths.edit_width = Some(150);
+    update(&mut model, Msg::Resize(60, 20));
+    assert_eq!(model.panes.widths.edit_size(model.size), (60, 2));
+    update(&mut model, Msg::Resize(160, 40));
+    assert_eq!(model.panes.widths.edit_size(model.size), (150, 2));
+
+    press_code(&mut model, KeyCode::Esc);
+    press(&mut model, 'z');
+    press(&mut model, '=');
+    assert_eq!(model.panes.widths.edit_size(model.size), (72, 4));
+}

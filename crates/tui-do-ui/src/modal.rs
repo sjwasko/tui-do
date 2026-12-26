@@ -989,6 +989,7 @@ impl ModalView for EditState {
             ("Esc", "cancel"),
             ("Tab", "next"),
             ("Ctrl-E", "editor"),
+            ("Shift-arrows", "resize"),
         ]
     }
 }

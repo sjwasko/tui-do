@@ -15,7 +15,7 @@ use tui_do_core::models::Task;
 use tui_do_core::store::{TaskOrder, TaskSort};
 
 use crate::assist::{Aside, QuickAddInput};
-use crate::geometry;
+use crate::geometry::{self, EDIT_CHROME};
 use crate::groups::{DueGroup, DueGroups};
 use crate::keymap::{help_rows, Action, Binding, Context, HelpRow, KEYMAP};
 use crate::markdown;
@@ -1135,7 +1135,10 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
         // One line per field, the description given room to be a description, plus the
         // border. Sized to its content for the same reason the help modal
         // is: a fixed height is how a row goes missing.
-        Modal::Edit(_) => (72, EditField::ALL.len() as u16 + EDIT_DESCRIPTION_LINES + 1),
+        Modal::Edit(_) => {
+            let (width, lines) = model.panes.widths.edit_size(model.size);
+            (width, lines + EDIT_CHROME)
+        }
     };
     let area = centered(frame.area(), width, height);
     let truncated = help.is_some_and(|layout| area.height < layout.height);
@@ -1165,7 +1168,10 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
         }
         // Drawn as prompts above, never as boxes.
         Modal::Search(_) | Modal::Add(_) | Modal::Due(_) => {}
-        Modal::Edit(state) => edit_body(state, frame, inner, theme),
+        Modal::Edit(state) => {
+            let (_, lines) = model.panes.widths.edit_size(model.size);
+            edit_body(state, lines, frame, inner, theme);
+        }
         Modal::Picker(picker) => {
             picker_body(picker, frame, inner, theme);
         }
@@ -1769,11 +1775,14 @@ fn keys_changed_body(frame: &mut Frame, area: Rect, theme: Theme) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-/// How many lines the description field is given inside the edit form.
-const EDIT_DESCRIPTION_LINES: u16 = 4;
-
 /// The edit form: every field of one task, with the focused one marked.
-fn edit_body(state: &EditState, frame: &mut Frame, area: Rect, theme: Theme) {
+fn edit_body(
+    state: &EditState,
+    description_lines: u16,
+    frame: &mut Frame,
+    area: Rect,
+    theme: Theme,
+) {
     /// Room for the widest label plus its colon.
     const GUTTER: u16 = 13;
 
@@ -1807,7 +1816,7 @@ fn edit_body(state: &EditState, frame: &mut Frame, area: Rect, theme: Theme) {
 
         if input.is_multiline() {
             let (wrapped, (caret_row, caret_col)) =
-                rows::edit_layout(input.value(), width, EDIT_DESCRIPTION_LINES, input.cursor());
+                rows::edit_layout(input.value(), width, description_lines, input.cursor());
             if focused {
                 caret = Some((
                     area.x + GUTTER + caret_col,
@@ -1825,7 +1834,7 @@ fn edit_body(state: &EditState, frame: &mut Frame, area: Rect, theme: Theme) {
             }
             // Keep the box a constant height whatever the description holds, so the
             // fields below it do not move as the user types.
-            for _ in wrapped.len()..usize::from(EDIT_DESCRIPTION_LINES) {
+            for _ in wrapped.len()..usize::from(description_lines) {
                 let [_, rest] = value_spans(theme, focused, String::new(), width);
                 let gutter = Span::raw(" ".repeat(usize::from(GUTTER)));
                 lines.push(Line::from(vec![gutter, rest]));

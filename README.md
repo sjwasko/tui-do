@@ -356,7 +356,7 @@ launch after upgrading lists what moved; `d` on that screen stops it appearing a
 | | |
 |---|---|
 | `n` | Add a task, in quick-add syntax |
-| `e` | Edit the selected task. In the form, `C-s` saves and `C-e` opens the title and description in `$VISUAL` or `$EDITOR` |
+| `e` | Edit the selected task. In the form, `C-s` saves and `C-e` opens the title and description in `$VISUAL` or `$EDITOR`, and Shift with an arrow resizes it |
 | `t` | Mark done, or not done |
 | `p` / `d` | Set priority / due date |
 | `l` | Add or remove labels |
@@ -378,7 +378,7 @@ launch after upgrading lists what moved; `d` on that screen stops it appearing a
 | `z c` | Color set: Vikunja blue, soft green or calm blue |
 | `>` / `<` | Widen / narrow the pane you are in |
 | `z z` | Give that pane the whole window, or go back to all of them |
-| `z =` | Ordinary pane widths |
+| `z =` | Ordinary sizes for the panes and the edit form |
 | `L` / `H` | Next / previous column layout |
 | `r`, `F5` | Sync: push, then fetch what changed |
 | `R` | Sync everything, so deletions made elsewhere are noticed |

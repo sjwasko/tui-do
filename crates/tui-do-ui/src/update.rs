@@ -5,7 +5,7 @@
 //! cannot touch a store — every one of those arrives as a [`Msg`] and leaves as an
 //! [`Effect`]. That is what keeps the render loop from ever blocking.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyModifiers};
 use tui_do_core::config::{QuickAction, QuickActionKind};
 use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskComment, TaskId, User};
 use tui_do_core::quickadd;
@@ -599,6 +599,17 @@ fn on_key(model: &mut Model, key: Key) -> Vec<Effect> {
     // Quit reaches through a modal. Nothing else does.
     if key == Key::ctrl('c') {
         return quit(model);
+    }
+
+    // Shift with an arrow, because `<` and `>` are text in a form.
+    if key.mods == KeyModifiers::SHIFT && matches!(model.modals.last(), Some(Modal::Edit(_))) {
+        match key.code {
+            KeyCode::Right => return resize_edit(model, 10, 0),
+            KeyCode::Left => return resize_edit(model, -10, 0),
+            KeyCode::Down => return resize_edit(model, 0, 2),
+            KeyCode::Up => return resize_edit(model, 0, -2),
+            _ => {}
+        }
     }
 
     if let Some(modal) = model.modals.last_mut() {
@@ -1278,6 +1289,23 @@ fn resize_pane(model: &mut Model, wider: bool) -> Vec<Effect> {
     let widths = model.panes.widths;
     settle_widths(model);
     vec![Effect::RememberWidths(widths)]
+}
+
+/// Resize the edit form, which stays in the middle of the screen.
+fn resize_edit(model: &mut Model, columns: i16, lines: i16) -> Vec<Effect> {
+    let widths = model.panes.widths;
+    let resized = widths.resize_edit(model.size, columns, lines);
+    if resized.edit_size(model.size) == widths.edit_size(model.size) {
+        let limit = if columns + lines > 0 {
+            "large"
+        } else {
+            "small"
+        };
+        model.toast(Toast::info(format!("As {limit} as this window goes")));
+        return Vec::new();
+    }
+    model.panes.widths = resized;
+    vec![Effect::RememberWidths(resized)]
 }
 
 /// Give the focused pane the whole window, or give it back.
