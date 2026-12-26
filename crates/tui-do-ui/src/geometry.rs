@@ -44,6 +44,16 @@ const EDIT_LINES_MIN: u16 = 2;
 /// Everything in the edit form but the description: six one-line fields and the border.
 pub const EDIT_CHROME: u16 = 8;
 
+/// The edit form's labels: room for the widest and its colon.
+pub const EDIT_GUTTER: u16 = 13;
+
+/// How wide the text is in an edit form this wide: less the border, the labels and a
+/// cell for the caret after a full line.
+#[must_use]
+pub const fn edit_text_width(form: u16) -> u16 {
+    form.saturating_sub(2 + EDIT_GUTTER + 1)
+}
+
 /// The sizes the user chose, where they chose any. `None` follows the terminal.
 ///
 /// The list has none of its own: it is whatever the other two leave.

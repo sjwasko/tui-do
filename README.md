@@ -356,7 +356,7 @@ launch after upgrading lists what moved; `d` on that screen stops it appearing a
 | | |
 |---|---|
 | `n` | Add a task, in quick-add syntax |
-| `e` | Edit the selected task. In the form, `C-s` saves and `C-e` opens the title and description in `$VISUAL` or `$EDITOR`, and Shift with an arrow resizes it |
+| `e` | Edit the selected task. In the form, `C-s` saves and `C-e` opens the title and description in `$VISUAL` or `$EDITOR`, and Shift with an arrow resizes it. The arrows, `PgUp` and `PgDn` move through the description |
 | `t` | Mark done, or not done |
 | `p` / `d` | Set priority / due date |
 | `l` | Add or remove labels |

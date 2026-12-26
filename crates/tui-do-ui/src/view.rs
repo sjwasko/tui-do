@@ -1783,8 +1783,7 @@ fn edit_body(
     area: Rect,
     theme: Theme,
 ) {
-    /// Room for the widest label plus its colon.
-    const GUTTER: u16 = 13;
+    const GUTTER: u16 = geometry::EDIT_GUTTER;
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     // Where the terminal's own cursor goes. The focused field's label and underline say
@@ -1815,8 +1814,13 @@ fn edit_body(
         );
 
         if input.is_multiline() {
-            let (wrapped, (caret_row, caret_col)) =
-                rows::edit_layout(input.value(), width, description_lines, input.cursor());
+            let (wrapped, (caret_row, caret_col)) = rows::edit_layout(
+                input.value(),
+                width,
+                description_lines,
+                input.cursor(),
+                state.top,
+            );
             if focused {
                 caret = Some((
                     area.x + GUTTER + caret_col,

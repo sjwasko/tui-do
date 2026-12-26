@@ -42,6 +42,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
     }
     // Or its last task did, and the preview is not drawn without one.
     settle_focus(model);
+    settle_description(model);
     effects
 }
 
@@ -609,6 +610,23 @@ fn on_key(model: &mut Model, key: Key) -> Vec<Effect> {
             KeyCode::Down => return resize_edit(model, 0, 2),
             KeyCode::Up => return resize_edit(model, 0, -2),
             _ => {}
+        }
+    }
+    let (form, lines) = model.panes.widths.edit_size(model.size);
+    if let Some(Modal::Edit(state)) = model.modals.last_mut() {
+        let page = isize::try_from(lines).unwrap_or(1);
+        let by = match key.code {
+            KeyCode::Up => -1,
+            KeyCode::Down => 1,
+            KeyCode::PageUp => -page,
+            KeyCode::PageDown => page,
+            _ => 0,
+        };
+        if by != 0 && state.current().is_multiline() {
+            state
+                .current()
+                .move_rows(by, geometry::edit_text_width(form));
+            return Vec::new();
         }
     }
 
@@ -1289,6 +1307,17 @@ fn resize_pane(model: &mut Model, wider: bool) -> Vec<Effect> {
     let widths = model.panes.widths;
     settle_widths(model);
     vec![Effect::RememberWidths(widths)]
+}
+
+/// Keep the description where it was scrolled to, as long as the caret is on screen.
+fn settle_description(model: &mut Model) {
+    let (form, lines) = model.panes.widths.edit_size(model.size);
+    if let Some(Modal::Edit(state)) = model.modals.last_mut() {
+        let text = &state.description;
+        let rows = rows::edit_rows(text.value(), geometry::edit_text_width(form));
+        let caret = rows::caret_row(&rows, text.cursor());
+        state.top = rows::edit_top(rows.len(), caret, state.top, lines);
+    }
 }
 
 /// Resize the edit form, which stays in the middle of the screen.

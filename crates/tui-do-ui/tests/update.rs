@@ -6675,3 +6675,80 @@ fn shift_and_an_arrow_resize_the_edit_form() {
     press(&mut model, '=');
     assert_eq!(model.panes.widths.edit_size(model.size), (72, 4));
 }
+
+#[test]
+fn up_and_down_move_by_the_rows_of_the_description() {
+    let mut model = loaded();
+    update(&mut model, Msg::Resize(160, 40));
+    open_edit(&mut model);
+    let wrapped = "w".repeat(70); // One row of 56 and one of 14.
+    let text = format!("first line\n\n{wrapped}\n日本語 last");
+    press_code(&mut model, KeyCode::Tab);
+    if let Some(Modal::Edit(state)) = model.modals.last_mut() {
+        state.description = tui_do_ui::modal::TextInput::multiline(text.clone());
+    }
+    let mut at = |code, mods| {
+        update(&mut model, Msg::Key(KeyEvent::new(code, mods)));
+        let Some(Modal::Edit(state)) = model.modals.last() else {
+            panic!("the form closed");
+        };
+        assert_eq!(state.description.value(), text);
+        state.description.cursor()
+    };
+    let none = KeyModifiers::NONE;
+    let last = text.rfind('\n').unwrap() + 1;
+
+    // From column 11 of the last line, through a wrapped line and an empty one.
+    assert_eq!(at(KeyCode::Up, none), 12 + 56 + 11);
+    assert_eq!(at(KeyCode::Up, none), 12 + 11);
+    assert_eq!(at(KeyCode::Up, none), 11);
+    assert_eq!(at(KeyCode::Up, none), 10);
+    assert_eq!(at(KeyCode::Up, none), 10, "the first row is the top");
+    // And back, to the column it set out from.
+    for _ in 0..3 {
+        at(KeyCode::Down, none);
+    }
+    assert_eq!(at(KeyCode::Down, none), text.len());
+    assert_eq!(at(KeyCode::Down, none), text.len());
+
+    // Home and End are the line's; with Ctrl, the text's.
+    assert_eq!(at(KeyCode::Home, none), last);
+    assert_eq!(at(KeyCode::Right, none), last + 3);
+    // Two cells in, because the character passed is two wide.
+    assert_eq!(at(KeyCode::Up, none), 12 + 56 + 2);
+    assert_eq!(at(KeyCode::Home, none), 12);
+    assert_eq!(at(KeyCode::End, none), 12 + 70);
+    assert_eq!(at(KeyCode::Home, KeyModifiers::CONTROL), 0);
+    assert_eq!(at(KeyCode::End, KeyModifiers::CONTROL), text.len());
+
+    // A page is the four lines on screen.
+    assert_eq!(at(KeyCode::PageUp, none), 10);
+    assert_eq!(at(KeyCode::PageDown, none), text.len());
+}
+
+#[test]
+fn the_description_scrolls_only_at_its_edges() {
+    let mut model = loaded();
+    update(&mut model, Msg::Resize(160, 40));
+    open_edit(&mut model);
+    press_code(&mut model, KeyCode::Tab);
+    if let Some(Modal::Edit(state)) = model.modals.last_mut() {
+        let lines: Vec<String> = (0..10).map(|n| n.to_string()).collect();
+        state.description = tui_do_ui::modal::TextInput::multiline(lines.join("\n"));
+    }
+    update(&mut model, Msg::Resize(160, 40));
+    let mut tops = |code, times| -> Vec<usize> {
+        (0..times)
+            .map(|_| {
+                press_code(&mut model, code);
+                match model.modals.last() {
+                    Some(Modal::Edit(state)) => state.top,
+                    _ => panic!("the form closed"),
+                }
+            })
+            .collect()
+    };
+    // Rows 6 to 9 are showing; the caret climbs them before the text moves.
+    assert_eq!(tops(KeyCode::Up, 5), [6, 6, 6, 5, 4]);
+    assert_eq!(tops(KeyCode::Down, 5), [4, 4, 4, 5, 6]);
+}
