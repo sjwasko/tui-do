@@ -94,6 +94,10 @@ unsafe_code = "forbid"
 missing_debug_implementations = "warn"
 unused_must_use = "deny"
 
+# The every-key test draws hundreds of thousands of screens: 121 s without this, 22 s with it.
+[profile.test]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
