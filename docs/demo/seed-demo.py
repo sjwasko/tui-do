@@ -51,9 +51,10 @@ def call(method, path, body=None, tolerate=()):
 
 
 def day(offset):
-    d = datetime.datetime.now(datetime.timezone.utc).replace(
-        hour=17, minute=0, second=0, microsecond=0)
-    return (d + datetime.timedelta(days=offset)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Local time, or "today" is tomorrow for anyone recording in the evening.
+    d = (datetime.datetime.now() + datetime.timedelta(days=offset)).replace(
+        hour=23, minute=59, second=0, microsecond=0)
+    return d.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # --- wipe -------------------------------------------------------------------
@@ -89,6 +90,12 @@ AGENT_RULES = """Runs unattended, so the output has to be checkable.
 - Post the summary as a comment, do not edit the task body
 - Stop and ask if more than **five** items would change
 - Never create labels: a typo becomes a permanent global entry"""
+
+COMMENTS = {
+    "Review the pagination fix": [
+        "Page 2 repeats the last row of page 1 when a task is added in between.",
+        "Fixed on the branch. Needs one more pair of eyes."],
+}
 
 TASKS = [
     ("Work", "Write the migration guide for the new API", 3, 2, False, ["research"], RENDER_DEMO),
@@ -136,5 +143,7 @@ for proj, title, priority, due, done, labs, description in TASKS:
     task = call("PUT", f"/projects/{pid}/tasks", body)
     for lab in labs:
         call("PUT", f"/tasks/{task['id']}/labels", {"label_id": labels[lab]})
+    for comment in COMMENTS.get(title, []):
+        call("PUT", f"/tasks/{task['id']}/comments", {"comment": comment})
 
 print(f"reset: {len(TASKS)} tasks across {len(projects)} projects, {len(labels)} labels")

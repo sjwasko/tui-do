@@ -15,10 +15,10 @@
 set -uo pipefail
 
 r=$'\e[0m'; b=$'\e[1m'
-dim=$'\e[38;2;83;104;91m'
+dim=$'\e[38;2;128;140;165m'
 jade=$'\e[38;2;45;213;183m'
 amber=$'\e[38;2;229;199;54m'
-fg=$'\e[38;2;193;196;151m'
+fg=$'\e[38;2;201;209;224m'
 
 say() { printf '%s\n' "$1"; sleep "${2:-0.35}"; }
 
@@ -30,7 +30,7 @@ say "${amber}❯${r} ${fg}review the sync work and file${r}" 0.15
 say "  ${fg}anything that is missing${r}" 0.9
 printf '\n'
 say "  ${dim}reading tasks in Agents${r}" 0.8
-say "  ${dim}9 open, none covering retry${r}" 0.4
+say "  ${dim}8 open, none covering retry${r}" 0.4
 say "  ${dim}backoff${r}" 0.9
 printf '\n'
 say "  ${jade}⏺${r} ${fg}tui-do add${r}" 0.25
