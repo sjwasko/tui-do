@@ -15,7 +15,7 @@ use tui_do_core::models::Task;
 use tui_do_core::store::{TaskOrder, TaskSort};
 
 use crate::assist::{Aside, QuickAddInput};
-use crate::geometry;
+use crate::geometry::{self, EDIT_CHROME};
 use crate::groups::{DueGroup, DueGroups};
 use crate::keymap::{help_rows, Action, Binding, Context, HelpRow, KEYMAP};
 use crate::markdown;
@@ -38,7 +38,9 @@ pub fn view(model: &Model, frame: &mut Frame) {
     if let Some(area) = frames.sidebar {
         draw_sidebar(model, frame, area);
     }
-    list(model, frame, &frames);
+    if !matches!(model.zoom(), Some(Focus::Sidebar | Focus::Preview)) {
+        list(model, frame, &frames);
+    }
     if let Some(area) = frames.preview {
         preview(model, frame, area);
     }
@@ -776,17 +778,15 @@ fn comments_body(model: &Model, state: &CommentsState, frame: &mut Frame, inner:
     let theme = model.theme;
     let (area, lines) = comment_thread(model, state, inner);
     if lines.is_empty() {
-        // A count of `None` is a task the server has never described the comments of.
-        let told = model
-            .data
-            .tasks
-            .iter()
-            .any(|task| task.id == state.task && task.comment_count.is_some());
-        let empty = if told {
-            "No comments yet"
-        } else {
-            "No comments received. If this stays after a sync, your API token may lack the \
-             tasks_comments permission."
+        let task = model.data.tasks.iter().find(|task| task.id == state.task);
+        let empty = match task.map(|task| task.comment_count) {
+            None => "This task is no longer in the list.",
+            Some(Some(_)) => "No comments yet",
+            // A task the server has never described the comments of.
+            Some(None) => {
+                "No comments received. If this stays after a sync, your API token may lack the \
+                 tasks_comments permission."
+            }
         };
         let empty: Vec<Line<'static>> = rows::wrap(empty, area.width.saturating_sub(2), 4)
             .into_iter()
@@ -1010,7 +1010,11 @@ fn hints(model: &Model) -> Vec<(String, &'static str)> {
         // not the help modal.
         actions.push((Action::Back, "clear filter"));
     }
-    actions.extend_from_slice(match model.focus {
+    let zoomed = model.zoom().is_some();
+    if zoomed {
+        actions.push((Action::ZoomPane, "all panes"));
+    }
+    let usual: &[_] = match model.focus {
         Focus::List => &[
             (Action::AddTask, "add"),
             (Action::EditTask, "edit"),
@@ -1021,6 +1025,9 @@ fn hints(model: &Model) -> Vec<(String, &'static str)> {
             (Action::NextMode, "light/dark"),
             (Action::NextColors, "colors"),
             (Action::Quit, "quit"),
+            (Action::WidenPane, "wider"),
+            (Action::NarrowPane, "narrower"),
+            (Action::ZoomPane, "full window"),
         ],
         Focus::Sidebar => &[
             (Action::FocusNext, "tasks"),
@@ -1029,6 +1036,9 @@ fn hints(model: &Model) -> Vec<(String, &'static str)> {
             (Action::AddTask, "add"),
             (Action::Search, "search"),
             (Action::Quit, "quit"),
+            (Action::WidenPane, "wider"),
+            (Action::NarrowPane, "narrower"),
+            (Action::ZoomPane, "full window"),
         ],
         Focus::Preview => &[
             (Action::MoveDown, "scroll"),
@@ -1036,8 +1046,17 @@ fn hints(model: &Model) -> Vec<(String, &'static str)> {
             (Action::Comments, "comments"),
             (Action::OpenUrl, "open link"),
             (Action::Quit, "quit"),
+            (Action::WidenPane, "wider"),
+            (Action::NarrowPane, "narrower"),
+            (Action::ZoomPane, "full window"),
         ],
-    });
+    };
+    let resizes = [Action::WidenPane, Action::NarrowPane, Action::ZoomPane];
+    actions.extend(
+        usual
+            .iter()
+            .filter(|(action, _)| !(zoomed && resizes.contains(action))),
+    );
     actions
         .into_iter()
         .map(|(action, does)| (keys_for(action), does))
@@ -1116,7 +1135,10 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
         // One line per field, the description given room to be a description, plus the
         // border. Sized to its content for the same reason the help modal
         // is: a fixed height is how a row goes missing.
-        Modal::Edit(_) => (72, EditField::ALL.len() as u16 + EDIT_DESCRIPTION_LINES + 1),
+        Modal::Edit(_) => {
+            let (width, lines) = model.panes.widths.edit_size(model.size);
+            (width, lines + EDIT_CHROME)
+        }
     };
     let area = centered(frame.area(), width, height);
     let truncated = help.is_some_and(|layout| area.height < layout.height);
@@ -1146,7 +1168,10 @@ fn draw_modal(model: &Model, modal: &Modal, frame: &mut Frame) {
         }
         // Drawn as prompts above, never as boxes.
         Modal::Search(_) | Modal::Add(_) | Modal::Due(_) => {}
-        Modal::Edit(state) => edit_body(state, frame, inner, theme),
+        Modal::Edit(state) => {
+            let (_, lines) = model.panes.widths.edit_size(model.size);
+            edit_body(state, lines, frame, inner, theme);
+        }
         Modal::Picker(picker) => {
             picker_body(picker, frame, inner, theme);
         }
@@ -1750,13 +1775,15 @@ fn keys_changed_body(frame: &mut Frame, area: Rect, theme: Theme) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-/// How many lines the description field is given inside the edit form.
-const EDIT_DESCRIPTION_LINES: u16 = 4;
-
 /// The edit form: every field of one task, with the focused one marked.
-fn edit_body(state: &EditState, frame: &mut Frame, area: Rect, theme: Theme) {
-    /// Room for the widest label plus its colon.
-    const GUTTER: u16 = 13;
+fn edit_body(
+    state: &EditState,
+    description_lines: u16,
+    frame: &mut Frame,
+    area: Rect,
+    theme: Theme,
+) {
+    const GUTTER: u16 = geometry::EDIT_GUTTER;
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     // Where the terminal's own cursor goes. The focused field's label and underline say
@@ -1787,8 +1814,13 @@ fn edit_body(state: &EditState, frame: &mut Frame, area: Rect, theme: Theme) {
         );
 
         if input.is_multiline() {
-            let (wrapped, (caret_row, caret_col)) =
-                rows::edit_layout(input.value(), width, EDIT_DESCRIPTION_LINES, input.cursor());
+            let (wrapped, (caret_row, caret_col)) = rows::edit_layout(
+                input.value(),
+                width,
+                description_lines,
+                input.cursor(),
+                state.top,
+            );
             if focused {
                 caret = Some((
                     area.x + GUTTER + caret_col,
@@ -1806,7 +1838,7 @@ fn edit_body(state: &EditState, frame: &mut Frame, area: Rect, theme: Theme) {
             }
             // Keep the box a constant height whatever the description holds, so the
             // fields below it do not move as the user types.
-            for _ in wrapped.len()..usize::from(EDIT_DESCRIPTION_LINES) {
+            for _ in wrapped.len()..usize::from(description_lines) {
                 let [_, rest] = value_spans(theme, focused, String::new(), width);
                 let gutter = Span::raw(" ".repeat(usize::from(GUTTER)));
                 lines.push(Line::from(vec![gutter, rest]));

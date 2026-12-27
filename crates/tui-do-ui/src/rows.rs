@@ -927,7 +927,7 @@ mod tests {
         assert_eq!(drawn(title), "xend");
         assert_eq!(display_width(title), 4);
         assert_eq!(input_window(title, title.len(), 20).caret_x, 4);
-        assert_eq!(edit_layout(title, 20, 3, title.len()).1, (0, 4));
+        assert_eq!(edit_layout(title, 20, 3, title.len(), 0).1, (0, 4));
         assert_eq!(truncate("a\tb", 2), "a\tb");
         for control in ["\t", "\r", "\u{7}", "\u{1b}"] {
             let text = format!("a{control}b");
@@ -1192,15 +1192,70 @@ mod tests {
     }
 }
 
-/// Lay a value out for an edit box, and say where the caret lands.
+/// The rows a value takes in an edit box `width` columns wide, as byte ranges.
 ///
 /// Grapheme-wrapped rather than word-wrapped, and deliberately: in a box the user is
 /// typing into, a caret offset has to map to exactly one cell, and re-flowing words
 /// breaks that mapping. Per grapheme rather than per `char`, so a flag or a ZWJ sequence
-/// is never split across two rows. Explicit newlines are hard breaks.
+/// is never split across two rows. Explicit newlines are hard breaks, and in no range.
+///
+/// There is always one row, and a row that was wrapped ends where the next one starts.
+#[must_use]
+pub fn edit_rows(text: &str, width: u16) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    for paragraph in text.split('\n') {
+        let first = start;
+        let mut used = 0_u16;
+        for (offset, grapheme) in paragraph.grapheme_indices(true) {
+            // Not floored at one: a grapheme ratatui draws nothing for takes no cell, and
+            // counting one put the caret past the text it followed.
+            let w = display_width(grapheme);
+            // A glyph wider than the whole box still takes a row of its own rather than
+            // leaving an empty one ahead of it.
+            if used > 0 && used.saturating_add(w) > width {
+                rows.push(start..first + offset);
+                start = first + offset;
+                used = 0;
+            }
+            used = used.saturating_add(w);
+        }
+        let end = first + paragraph.len();
+        rows.push(start..end);
+        start = end + 1; // the newline itself
+    }
+    rows
+}
+
+/// Which row the caret at byte offset `cursor` is on. Where a row was wrapped, the caret
+/// is at the start of the next one.
+#[must_use]
+pub fn caret_row(rows: &[std::ops::Range<usize>], cursor: usize) -> usize {
+    rows.partition_point(|row| row.start <= cursor)
+        .saturating_sub(1)
+}
+
+/// How many cells `text` takes in an edit box.
+#[must_use]
+pub fn edit_width(text: &str) -> u16 {
+    text.graphemes(true)
+        .fold(0, |used, g| used.saturating_add(display_width(g)))
+}
+
+/// The first row to draw: `top` where it was, moved only as far as keeps the caret in
+/// view and the box full.
+#[must_use]
+pub fn edit_top(rows: usize, caret: usize, top: usize, max_lines: u16) -> usize {
+    let max = usize::from(max_lines);
+    top.min(rows.saturating_sub(max))
+        .max((caret + 1).saturating_sub(max))
+        .min(caret)
+}
+
+/// Lay a value out for an edit box, and say where the caret lands.
 ///
 /// `cursor` is a byte offset into `text` on a grapheme boundary, as
-/// [`crate::modal::TextInput::cursor`] gives it.
+/// [`crate::modal::TextInput::cursor`] gives it. `top` is the row the box was scrolled to.
 ///
 /// Returns at most `max_lines` rows, windowed so the caret is always among them, and the
 /// caret's position *within that window* as (row, column).
@@ -1210,52 +1265,23 @@ pub fn edit_layout(
     width: u16,
     max_lines: u16,
     cursor: usize,
+    top: usize,
 ) -> (Vec<String>, (u16, u16)) {
     if width == 0 || max_lines == 0 {
         return (vec![String::new()], (0, 0));
     }
-    let mut rows: Vec<String> = Vec::new();
-    let mut caret = (0_u16, 0_u16);
-    let mut seen = 0_usize;
-
-    for (paragraph_index, paragraph) in text.split('\n').enumerate() {
-        if paragraph_index > 0 {
-            seen += 1; // the newline itself
-        }
-        let mut current = String::new();
-        let mut used = 0_u16;
-        for (offset, grapheme) in paragraph.grapheme_indices(true) {
-            // Not floored at one: a grapheme ratatui draws nothing for takes no cell, and
-            // counting one put the caret past the text it followed.
-            let w = display_width(grapheme);
-            // A glyph wider than the whole box still takes a row of its own rather than
-            // leaving an empty one ahead of it.
-            if used > 0 && used.saturating_add(w) > width {
-                rows.push(std::mem::take(&mut current));
-                used = 0;
-            }
-            if seen + offset == cursor {
-                caret = (u16::try_from(rows.len()).unwrap_or(u16::MAX), used);
-            }
-            current.push_str(grapheme);
-            used = used.saturating_add(w);
-        }
-        if seen + paragraph.len() == cursor {
-            caret = (u16::try_from(rows.len()).unwrap_or(u16::MAX), used);
-        }
-        seen += paragraph.len();
-        rows.push(current);
-    }
-    if rows.is_empty() {
-        rows.push(String::new());
-    }
-
-    // Window the rows so the caret is visible, keeping the box a constant height.
-    let max = usize::from(max_lines);
-    let first = usize::from(caret.0).saturating_sub(max.saturating_sub(1));
-    let window: Vec<String> = rows.into_iter().skip(first).take(max).collect();
-    let caret_row = caret.0 - u16::try_from(first).unwrap_or(0);
-    (window, (caret_row, caret.1))
+    let rows = edit_rows(text, width);
+    let caret = caret_row(&rows, cursor);
+    let first = edit_top(rows.len(), caret, top, max_lines);
+    let column = edit_width(&text[rows[caret].start..cursor]);
+    let window = rows
+        .iter()
+        .skip(first)
+        .take(usize::from(max_lines))
+        .map(|row| text[row.clone()].to_string())
+        .collect();
+    let row = u16::try_from(caret - first).unwrap_or(u16::MAX);
+    (window, (row, column))
 }
 
 /// What a single-line field shows of its value, and where its caret goes.
@@ -1386,6 +1412,18 @@ mod edit_layout_tests {
     use super::*;
 
     #[test]
+    fn the_box_scrolls_only_when_the_caret_leaves_it() {
+        // Ten rows in a box of four, scrolled to row 3.
+        assert_eq!(edit_top(10, 3, 3, 4), 3);
+        assert_eq!(edit_top(10, 6, 3, 4), 3);
+        assert_eq!(edit_top(10, 7, 3, 4), 4);
+        assert_eq!(edit_top(10, 2, 3, 4), 2);
+        // A box that grew shows what there is rather than empty lines.
+        assert_eq!(edit_top(10, 9, 6, 8), 2);
+        assert_eq!(edit_top(3, 2, 6, 8), 0);
+    }
+
+    #[test]
     fn an_explicit_newline_is_a_hard_break() {
         // `split_whitespace` ate these, so a two-paragraph description drew as one line
         // and Enter in the form looked like it did nothing.
@@ -1400,7 +1438,7 @@ mod edit_layout_tests {
 
     #[test]
     fn the_caret_lands_on_the_row_the_newline_made() {
-        let (rows, caret) = edit_layout("one\ntwo", 40, 4, 4);
+        let (rows, caret) = edit_layout("one\ntwo", 40, 4, 4, 0);
         assert_eq!(rows, vec!["one", "two"]);
         assert_eq!(
             caret,
@@ -1411,13 +1449,13 @@ mod edit_layout_tests {
 
     #[test]
     fn the_caret_at_the_end_sits_past_the_last_character() {
-        let (_, caret) = edit_layout("one\ntwo", 40, 4, 7);
+        let (_, caret) = edit_layout("one\ntwo", 40, 4, 7, 0);
         assert_eq!(caret, (1, 3));
     }
 
     #[test]
     fn a_line_wider_than_the_box_continues_on_the_next_row() {
-        let (rows, caret) = edit_layout("abcdef", 3, 4, 4);
+        let (rows, caret) = edit_layout("abcdef", 3, 4, 4, 0);
         assert_eq!(rows, vec!["abc", "def"]);
         assert_eq!(caret, (1, 1));
     }
@@ -1427,7 +1465,7 @@ mod edit_layout_tests {
         // Five rows of content in a four-row box: the box scrolls rather than hiding the
         // line being typed on.
         let text = "a\nb\nc\nd\ne";
-        let (rows, caret) = edit_layout(text, 40, 4, text.len());
+        let (rows, caret) = edit_layout(text, 40, 4, text.len(), 0);
         assert_eq!(rows, vec!["b", "c", "d", "e"]);
         assert_eq!(caret, (3, 1));
     }
@@ -1437,7 +1475,7 @@ mod edit_layout_tests {
         // Five flags, two cells each, in a five-cell box: two per row, never half of one.
         let flag = "\u{1F1EC}\u{1F1E7}";
         let text = flag.repeat(5);
-        let (rows, _) = edit_layout(&text, 5, 4, text.len());
+        let (rows, _) = edit_layout(&text, 5, 4, text.len(), 0);
         assert_eq!(rows, vec![flag.repeat(2), flag.repeat(2), flag.to_string()]);
         for row in &rows {
             assert!(display_width(row) <= 5);
@@ -1450,13 +1488,13 @@ mod edit_layout_tests {
         let flag = "\u{1F1EC}\u{1F1E7}";
         let text = flag.repeat(5);
         // After the third flag: the first glyph of row two, so one glyph (two cells) in.
-        let (_, caret) = edit_layout(&text, 5, 4, flag.len() * 3);
+        let (_, caret) = edit_layout(&text, 5, 4, flag.len() * 3, 0);
         assert_eq!(caret, (1, 2));
-        let (_, caret) = edit_layout(&text, 5, 4, text.len());
+        let (_, caret) = edit_layout(&text, 5, 4, text.len(), 0);
         assert_eq!(caret, (2, 2));
         // Wide CJK after a newline: the column is cells, not bytes or chars.
         let text = "a\n日本x";
-        let (_, caret) = edit_layout(text, 40, 4, text.len() - 1);
+        let (_, caret) = edit_layout(text, 40, 4, text.len() - 1, 0);
         assert_eq!(caret, (1, 4));
     }
 }

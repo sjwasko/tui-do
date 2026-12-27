@@ -19,6 +19,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tui_do_core::store::{TaskFilter, TaskSort};
+use tui_do_ui::geometry::Widths;
 use tui_do_ui::QueryId;
 
 use super::{spawn_effect, LoopTx};
@@ -150,6 +151,8 @@ pub(super) struct Reads {
     pub(super) users: Arc<Coalesce<()>>,
     pub(super) counts: Arc<Coalesce<()>>,
     pub(super) pending: Arc<Coalesce<()>>,
+    /// The one write here: only the last of the widths a held key asks for matters.
+    pub(super) widths: Arc<Coalesce<Widths>>,
 }
 
 #[cfg(test)]

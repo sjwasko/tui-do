@@ -24,6 +24,7 @@ use std::io::{self, Stdout, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context;
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
@@ -238,6 +239,8 @@ fn enter() -> anyhow::Result<()> {
     execute!(
         io::stdout(),
         EnterAlternateScreen,
+        // Or a pasted newline is an Enter, which sends a half-pasted comment.
+        EnableBracketedPaste,
         cursor::Hide,
         cursor::SetCursorStyle::BlinkingBlock
     )
@@ -266,6 +269,7 @@ pub(super) fn restore_to(out: &mut impl Write) -> bool {
         let _ = execute!(
             out,
             cursor::SetCursorStyle::DefaultUserShape,
+            DisableBracketedPaste,
             LeaveAlternateScreen
         );
     }

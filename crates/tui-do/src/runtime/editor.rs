@@ -11,6 +11,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
+use tui_do_core::description::DescriptionError;
 
 /// Something that lets a person edit a file and says whether they meant it.
 pub(crate) trait Editor {
@@ -154,7 +155,7 @@ fn cut(written: &str) -> (String, bool) {
 }
 
 /// A file only its owner can read, removed when this is dropped -- on success, on an
-/// error, and on a panic that unwinds.
+/// failed editor, and on a panic that unwinds. [`edited`] keeps one whose text was refused.
 struct Scratch {
     path: PathBuf,
 }
@@ -249,26 +250,40 @@ impl Drop for Scratch {
 /// or what was written is not a description `description::normalise` accepts.
 pub(crate) fn compose(editor: &dyn Editor, header: &Header) -> anyhow::Result<Composed> {
     use tui_do_core::description::normalise;
-    let written = edited(editor, &header.template())?;
-    let (body, found) = cut(&written);
-    // The body, not the file, goes through the checks: the help below the scissors is
-    // the template's, and must not count towards the cap.
-    Ok(Composed {
-        text: normalise(body.into_bytes())?,
-        scissors_missing: !found,
+    edited(editor, &header.template(), |written| {
+        let (body, found) = cut(&written);
+        // The body, not the file, goes through the checks: the help below the scissors is
+        // the template's, and must not count towards the cap.
+        Ok(Composed {
+            text: normalise(body.into_bytes())?,
+            scissors_missing: !found,
+        })
     })
 }
 
-/// Run `editor` on a temporary file holding `contents`, and return what it holds after.
-fn edited(editor: &dyn Editor, contents: &str) -> anyhow::Result<String> {
-    use tui_do_core::description::DescriptionError;
+/// Run `editor` on a temporary file holding `contents`, and hand what it holds after to
+/// `read`.
+///
+/// Text `read` refuses is still what the user wrote, so its file is kept and the error
+/// ends with the path.
+fn edited<T>(
+    editor: &dyn Editor,
+    contents: &str,
+    read: impl FnOnce(String) -> Result<T, DescriptionError>,
+) -> anyhow::Result<T> {
     let scratch = Scratch::create(contents)?;
     editor.edit(&scratch.path)?;
     let written = std::fs::read(&scratch.path)
         .with_context(|| format!("could not read {}", scratch.path.display()))?;
-    Ok(String::from_utf8(written)
-        .map_err(|error| DescriptionError::NotUtf8(error.utf8_error().valid_up_to()))?
-        .replace("\r\n", "\n"))
+    String::from_utf8(written)
+        .map_err(|error| DescriptionError::NotUtf8(error.utf8_error().valid_up_to()))
+        .and_then(|written| read(written.replace("\r\n", "\n")))
+        .map_err(|error| {
+            let path = scratch.path.display().to_string();
+            // Not dropped, so not removed.
+            std::mem::forget(scratch);
+            anyhow::anyhow!("{error}. What you wrote is kept in {path}")
+        })
 }
 
 /// Open `editor` on a task's title and description, and return both as they were left.
@@ -284,7 +299,7 @@ pub(crate) fn revise(
     title: &str,
     description: &str,
 ) -> anyhow::Result<(String, String)> {
-    let written = edited(
+    edited(
         editor,
         &format!(
             "{title}\n\n{description}\n{SCISSORS}\n\
@@ -295,28 +310,30 @@ pub(crate) fn revise(
              # to the edit form, where Ctrl-S saves. Exit the editor with an error\n\
              # (:cq in vim) to change nothing.\n"
         ),
-    )?;
-    let (first, rest) = written.split_once('\n').unwrap_or((&written, ""));
-    let below = |text: &str| {
-        let lines: Vec<&str> = text.split('\n').collect();
-        let end = lines.iter().position(|line| line.trim_end() == SCISSORS);
-        let lines = &lines[..end.unwrap_or(lines.len())];
-        let filled = |line: &&str| !line.trim().is_empty();
-        match (
-            lines.iter().position(filled),
-            lines.iter().rposition(filled),
-        ) {
-            (Some(start), Some(end)) => lines[start..=end].join("\n"),
-            _ => String::new(),
-        }
-    };
-    let revised = below(rest);
-    let revised = if revised == below(description) {
-        description.to_string()
-    } else {
-        tui_do_core::description::normalise(revised.into_bytes())?
-    };
-    Ok((first.trim().to_string(), revised))
+        |written| {
+            let (first, rest) = written.split_once('\n').unwrap_or((&written, ""));
+            let below = |text: &str| {
+                let lines: Vec<&str> = text.split('\n').collect();
+                let end = lines.iter().position(|line| line.trim_end() == SCISSORS);
+                let lines = &lines[..end.unwrap_or(lines.len())];
+                let filled = |line: &&str| !line.trim().is_empty();
+                match (
+                    lines.iter().position(filled),
+                    lines.iter().rposition(filled),
+                ) {
+                    (Some(start), Some(end)) => lines[start..=end].join("\n"),
+                    _ => String::new(),
+                }
+            };
+            let revised = below(rest);
+            let revised = if revised == below(description) {
+                description.to_string()
+            } else {
+                tui_do_core::description::normalise(revised.into_bytes())?
+            };
+            Ok((first.trim().to_string(), revised))
+        },
+    )
 }
 
 #[cfg(test)]
@@ -464,6 +481,8 @@ pub(crate) mod tests {
         let over = FakeEditor::writing(&format!("{}{template}", "a".repeat(max + 1)));
         let error = compose(&over, &header()).unwrap_err();
         assert!(error.to_string().contains("64 KiB"), "{error}");
+        let (path, _) = over.saw.borrow().clone().unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -597,6 +616,14 @@ pub(crate) mod tests {
         }
         let error = compose(&Bytes, &header()).unwrap_err();
         assert!(error.to_string().contains("not UTF-8"), "{error}");
+
+        // Refused, but still the user's work, so the message says where it is.
+        for error in [error, super::revise(&Bytes, "Old", "").unwrap_err()] {
+            let message = error.to_string();
+            let path = message.rsplit(' ').next().unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), b"caf\xe9", "{message}");
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     /// The real launch, through `sh`, with an `$EDITOR` that carries an argument. No

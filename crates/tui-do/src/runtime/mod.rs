@@ -30,10 +30,11 @@ use tui_do_api::Client;
 use tui_do_core::models::ProjectId;
 use tui_do_core::store::{
     refused_create, LabelFilter, LabelSort, Mutation, ProjectFilter, ProjectSort, Subject,
-    COLOR_MODE, COLOR_SET, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL,
+    COLOR_MODE, COLOR_SET, KEYS_NOTICE_DISMISSED, LAST_PROJECT, LAST_PULL, PANE_WIDTHS,
 };
 use tui_do_core::sync::Reach;
 use tui_do_core::{Config, Store, Sync, SyncEvent};
+use tui_do_ui::geometry::Widths;
 use tui_do_ui::modal::KeysChangedState;
 use tui_do_ui::model::landing_scope;
 use tui_do_ui::model::UrlAction;
@@ -123,6 +124,7 @@ pub async fn run(config: Config, config_path: std::path::PathBuf) -> anyhow::Res
     model.theme = Theme::new(color_depth())
         .with_mode(remembered_mode(&store).await)
         .with_colors(remembered_colors(&store).await);
+    model.panes.widths = remembered_widths(&store).await;
     model.url_action = url_action();
     model.version = crate::VERSION.to_string();
     if keys_notice_owed(&store).await {
@@ -459,7 +461,9 @@ async fn event_loop<B: ratatui::backend::Backend>(
         for effect in effects {
             match effect {
                 Effect::OpenEditor { title, description } => {
-                    lend_to_editor(model, guard, tx, title, description).await?;
+                    for effect in lend_to_editor(model, guard, tx, rx, title, description).await? {
+                        perform(effect, store, sync, tx);
+                    }
                 }
                 effect => perform(effect, store, sync, tx),
             }
@@ -480,12 +484,13 @@ async fn lend_to_editor<B: ratatui::backend::Backend>(
     model: &mut Model,
     guard: &mut TerminalGuard<B>,
     tx: &LoopTx,
+    rx: &mut LoopRx,
     title: String,
     description: String,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<Effect>> {
     // The form may have been closed by a key read in the same batch.
     if !matches!(model.modals.last(), Some(tui_do_ui::Modal::Edit(_))) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     // An editor that leaves the terminal's own Ctrl-C on would otherwise end tui-do with
     // it, and the form's unsaved text.
@@ -493,7 +498,7 @@ async fn lend_to_editor<B: ratatui::backend::Backend>(
     let _interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
     tx.input.close();
     if !guard.lend() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let edited = tokio::task::spawn_blocking(move || {
         let editor = editor::ShellEditor::from_env("nothing was changed");
@@ -506,15 +511,23 @@ async fn lend_to_editor<B: ratatui::backend::Backend>(
     if let Some((width, height)) = guard.size() {
         update(model, Msg::Resize(width, height));
     }
-    update(
+    // What waited is read first, and without its ticks: a minute of them at once would
+    // take the message below off the screen before it was seen.
+    let mut effects = Vec::new();
+    while let Ok(waited) = rx.msg.try_recv() {
+        if !matches!(waited, Msg::Tick(_)) {
+            effects.extend(update(model, waited));
+        }
+    }
+    effects.extend(update(
         model,
         match edited {
             Ok(Ok((title, description))) => Msg::Composed { title, description },
             Ok(Err(error)) => Msg::EffectFailed(error.to_string()),
             Err(error) => Msg::EffectFailed(format!("the editor could not be run: {error}")),
         },
-    );
-    Ok(())
+    ));
+    Ok(effects)
 }
 
 /// Execute one effect, off the render loop.
@@ -631,6 +644,16 @@ fn perform(effect: Effect, store: &Store, sync: Option<&Arc<Sync>>, tx: &LoopTx)
             spawn_effect(tx.clone(), async move {
                 // As above, for `z c`.
                 let _ = store.set_state(COLOR_SET, colors.as_str()).await;
+            });
+        }
+        Effect::RememberWidths(widths) => {
+            // Coalesced because a held `>` asks many times a second, and the last must win.
+            let store = store.clone();
+            coalesce::coalesced(&tx.reads.widths, tx, widths, move |widths| {
+                let store = store.clone();
+                async move {
+                    let _ = store.set_state(PANE_WIDTHS, &widths.to_string()).await;
+                }
             });
         }
         Effect::DismissKeysNotice => {
@@ -1201,7 +1224,7 @@ pub(crate) fn next_event(timeout: Duration) -> io::Result<Option<crossterm::even
     }
 }
 
-/// The input thread's body: forward keys and resizes until told to stop.
+/// The input thread's body: forward keys, pastes and resizes until told to stop.
 ///
 /// `events` is [`next_event`] everywhere but the tests. crossterm's reader is global and
 /// reads the process's real terminal, so without it the error path could only be reached
@@ -1219,6 +1242,7 @@ fn read_input(
         let msg = match event {
             Ok(Some(crossterm::event::Event::Key(key))) => Msg::Key(key),
             Ok(Some(crossterm::event::Event::Resize(width, height))) => Msg::Resize(width, height),
+            Ok(Some(crossterm::event::Event::Paste(text))) => Msg::Paste(text),
             Ok(_) => continue,
             // Returning quietly here was BUG-25: input gone for good, and the interface
             // drawing on with no way to quit it.
@@ -1365,6 +1389,12 @@ async fn remembered_mode(store: &Store) -> Mode {
 async fn remembered_colors(store: &Store) -> ColorSet {
     let value = store.state(COLOR_SET).await.ok().flatten();
     value.map_or_else(ColorSet::default, |value| ColorSet::parse(&value))
+}
+
+/// The pane widths the user last chose, where they chose any.
+async fn remembered_widths(store: &Store) -> Widths {
+    let value = store.state(PANE_WIDTHS).await.ok().flatten();
+    value.map_or_else(Widths::default, |value| Widths::parse(&value))
 }
 
 /// The release that moved the keys. Pinned rather than read from `CARGO_PKG_VERSION`,
@@ -2504,6 +2534,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(remembered_colors(&store).await, ColorSet::Green);
+
+        assert_eq!(remembered_widths(&store).await, Widths::default());
+        store.set_state(PANE_WIDTHS, "- 192").await.unwrap();
+        assert_eq!(remembered_widths(&store).await.preview, Some(192));
     }
 
     /// The key-change notice is for upgraders only, and `d` turns it off for good.

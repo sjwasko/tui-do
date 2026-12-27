@@ -1808,3 +1808,27 @@ fn z_t_paints_every_cell_of_the_screen_and_of_a_modal() {
     model.status.toast = None;
     assert!(cells(&model) == before, "the third press puts it all back");
 }
+
+#[test]
+fn a_resized_edit_form_shows_more_of_the_description() {
+    let mut model = fixture((120, 40));
+    let lines: Vec<String> = (1..=12)
+        .map(|n| format!("{n:02} {}", "x".repeat(80)))
+        .collect();
+    let task = tui_do_core::models::Task {
+        title: "a long one".to_string(),
+        description: lines.join("\n"),
+        ..Default::default()
+    };
+    model.modals.push(tui_do_ui::modal::Modal::Edit(Box::new(
+        tui_do_ui::modal::EditState::new(&task, "Alpha", &model.now),
+    )));
+    let whole = |screen: &str| lines.iter().filter(|line| screen.contains(*line)).count();
+    assert_eq!(whole(&draw(&model)), 0);
+
+    model.panes.widths.edit_width = Some(112);
+    model.panes.widths.edit_lines = Some(12);
+    let screen = draw(&model);
+    assert_eq!(whole(&screen), 12, "{screen}");
+    assert!(screen.contains(" Labels "), "{screen}");
+}

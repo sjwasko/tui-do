@@ -30,6 +30,8 @@ pub struct TextInput {
     value: String,
     cursor: usize,
     multiline: bool,
+    /// The column Up and Down aim for, so passing a short line does not lose it.
+    column: Option<u16>,
 }
 
 impl TextInput {
@@ -42,6 +44,7 @@ impl TextInput {
             value,
             cursor,
             multiline: false,
+            column: None,
         }
     }
 
@@ -103,6 +106,7 @@ impl TextInput {
     /// [`ModalView::handle`] that wraps it — one returns "did I use this key", the other
     /// returns what should happen to the modal.
     pub fn press(&mut self, key: Key) -> bool {
+        self.column = None;
         match key.code {
             // Readline's kill-line, and the reason a prefilled field is practical: `D`
             // opens on the date the task already has, and replacing it would otherwise
@@ -141,15 +145,51 @@ impl TextInput {
                 self.cursor = self.next_boundary();
                 true
             }
+            // The line's own ends, in a field that has lines. Ctrl reaches the text's.
             KeyCode::Home => {
-                self.cursor = 0;
+                let whole = !self.multiline || key.mods.contains(KeyModifiers::CONTROL);
+                let line = self.value[..self.cursor].rfind('\n').map_or(0, |at| at + 1);
+                self.cursor = if whole { 0 } else { line };
                 true
             }
             KeyCode::End => {
-                self.cursor = self.value.len();
+                let whole = !self.multiline || key.mods.contains(KeyModifiers::CONTROL);
+                let line = self.value[self.cursor..].find('\n');
+                self.cursor = match line {
+                    Some(at) if !whole => self.cursor + at,
+                    _ => self.value.len(),
+                };
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Move the cursor up or down by `by` rows of a box `width` columns wide.
+    pub fn move_rows(&mut self, by: isize, width: u16) {
+        let rows = crate::rows::edit_rows(&self.value, width);
+        let from = crate::rows::caret_row(&rows, self.cursor);
+        let to = from.saturating_add_signed(by).min(rows.len() - 1);
+        if to == from {
+            return;
+        }
+        let column = self
+            .column
+            .unwrap_or_else(|| crate::rows::edit_width(&self.value[rows[from].start..self.cursor]));
+        self.column = Some(column);
+
+        // The end of a wrapped row is the start of the next, so stop one short of it.
+        let row = rows[to].clone();
+        let wrapped = rows.get(to + 1).is_some_and(|next| next.start == row.end);
+        let mut used = 0_u16;
+        self.cursor = row.start;
+        for (at, grapheme) in self.value[row.clone()].grapheme_indices(true) {
+            used = used.saturating_add(crate::rows::display_width(grapheme));
+            let end = row.start + at + grapheme.len();
+            if used > column || (wrapped && end == row.end) {
+                break;
+            }
+            self.cursor = end;
         }
     }
 
@@ -164,6 +204,7 @@ impl TextInput {
         {
             return;
         }
+        self.column = None;
         self.value.replace_range(range.clone(), text);
         self.cursor = range.start + text.len();
         self.snap_forward();
@@ -669,6 +710,8 @@ pub struct EditState {
     pub title: TextInput,
     /// The description field, which takes Enter as a newline.
     pub description: TextInput,
+    /// The first row of the description on screen.
+    pub top: usize,
     /// The priority field.
     pub priority: TextInput,
     /// The due-date field.
@@ -723,6 +766,7 @@ impl EditState {
             project_was: project_name.to_string(),
             labels: TextInput::new(labels.clone()),
             labels_was: labels,
+            top: 0,
             focus: EditField::Title,
             before: Box::new(task.clone()),
         }
@@ -989,6 +1033,7 @@ impl ModalView for EditState {
             ("Esc", "cancel"),
             ("Tab", "next"),
             ("Ctrl-E", "editor"),
+            ("Shift-arrows", "resize"),
         ]
     }
 }
@@ -1194,12 +1239,12 @@ pub struct CommentsState {
 }
 
 impl CommentsState {
-    /// The box for one task, showing its newest comment.
+    /// The box for one task, showing its newest comment, with `typed` on the line.
     #[must_use]
-    pub fn new(task: &Task) -> Self {
+    pub fn new(task: &Task, typed: &str) -> Self {
         Self {
             task: task.id,
-            input: TextInput::new(""),
+            input: TextInput::new(typed),
             up: 0,
             title: crate::rows::truncate(&task.title, 50),
         }
@@ -1214,9 +1259,8 @@ impl ModalView for CommentsState {
             KeyCode::Esc => return Outcome::Dismiss,
             KeyCode::Enter => {
                 let text = self.input.value().trim().to_string();
+                // `update` empties the line once the comment is taken.
                 if !text.is_empty() {
-                    self.input = TextInput::new("");
-                    self.up = 0;
                     return Outcome::Update(Submission::Comment {
                         task: self.task,
                         text,
@@ -2181,7 +2225,29 @@ impl Modal {
     }
 
     /// React to a key.
+    ///
+    /// A letter held with Ctrl or Alt is not that letter. Esc and then a letter arrive as
+    /// Alt and the letter when they come quickly or over a slow connection, so without this
+    /// one that meant to close a box was typed into it, and Ctrl-Y answered yes.
     pub fn handle(&mut self, key: Key) -> Outcome {
+        if let KeyCode::Char(c) = key.code {
+            let no_chords = matches!(
+                self,
+                Self::Help(_)
+                    | Self::ConfirmLabels(_)
+                    | Self::QuickActions(_)
+                    | Self::KeysChanged(_)
+            );
+            // Every chord a box answers to: clear, save, edit and new.
+            let named = key.mods == KeyModifiers::CONTROL && "usen".contains(c) && !no_chords;
+            if key
+                .mods
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                && !named
+            {
+                return Outcome::Consumed;
+            }
+        }
         self.as_view_mut().handle(key)
     }
 
@@ -2433,7 +2499,7 @@ mod tests {
         );
         let column = crate::rows::display_width(&input.value()[..input.cursor()]);
         assert!(column > 0, "the caret moved past what was typed");
-        let (_, caret) = crate::rows::edit_layout(input.value(), 40, 4, input.cursor());
+        let (_, caret) = crate::rows::edit_layout(input.value(), 40, 4, input.cursor(), 0);
         assert_eq!(caret, (0, column), "edit_layout lost the caret");
         input
     }

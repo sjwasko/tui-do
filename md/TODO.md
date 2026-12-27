@@ -749,12 +749,12 @@ paste, so a paste arrives as keystrokes and a pasted newline acts as Enter. Two 
    runtime effect, not `tui-do-ui` work: the terminal has to be handed over and taken back.
 2. **Readline keys in every `TextInput`:** Ctrl-W (word back), Ctrl-K (to end), Ctrl-A and
    Ctrl-E (start and end, where Ctrl-E is not already the editor), Alt-B and Alt-F (by
-   word), each per grapheme as BUG-26 requires. Plus bracketed paste in the interface, so
-   a paste lands as one insert and a pasted newline does not submit.
+   word), each per grapheme as BUG-26 requires. (Bracketed paste, once part of this item,
+   came with v1.3.0.)
 
 **15. ~~Replace `chrono`, which is unmaintained.~~** *(done 2026-12-24 on `v1.3-jiff`, for v1.3.0)*
-`jiff` took its place. The three published crates change public types, so api and ui go to
-3.0.0 and core to 3.0.0 when v1.3.0 is released. As it was raised:
+`jiff` took its place. The three published crates change public types, so api, core and ui
+go to 3.0.0 with v1.3.0. As it was raised:
 RUSTSEC-2026-0543 (`chrono`) and RUSTSEC-2026-0555 (`chrono-tz`, tests only) say nobody
 maintains them. Neither is a vulnerability and there is no version to upgrade to, but
 `cargo-deny` fails in CI until they are gone or accepted in `deny.toml`. It does not block a
@@ -793,6 +793,21 @@ a second view to show.
 The date headings take rows, so `update` counts them through `RowContext::headed`, the same
 call the renderer makes. A window always opens with its group's heading, even part way through
 the group, so a row's height does not depend on where the scrolling started.
+
+**19. ~~Resizable panes.~~** *(built 2026-12-25 on `v1.3.0-release`, for v1.3.0)*
+
+Asked for because of a pasted table 186 columns wide in a preview that stopped at 60. `>` and
+`<` move the focused pane by 5 columns, `z z` gives it the whole window, `z =` resets. Widths
+are remembered per machine (`ui.pane_widths`); full window is not.
+
+A width too big for the terminal is squeezed rather than hiding a pane. Resizing by hand while
+one is squeezed keeps the squeezed width, or it would take back the columns just given away.
+A table drawn in box characters keeps its columns where it fits, and wraps by the word where
+it does not.
+
+The edit form resizes too *(2026-12-26)*: Shift with an arrow, 10 columns or 2 description
+lines at a time, because `<` and `>` are text in it. Ctrl with an arrow is left free for
+moving by a word.
 
 **7. ~~Decide: OAuth first, or keychain first.~~ Decided 2026-09-08: keychain first.**
 `tui-do login` is named and shaped now so the OAuth flow lands in it later rather than
@@ -1389,6 +1404,13 @@ they are commitments rather than ideas.
 Tracked in full in `bugs.md`; listed here only so this file is a complete picture.
 BUG-7 is fixed. BUG-9 needs a decision, BUG-14 needs a measurement, BUG-2 is accepted and will
 not be fixed. None are Critical.
+
+Left alone by the v1.3.0 review, 2026-12-24:
+
+- A date in the last hours of 9999-12-31 becomes 9999-12-30T22:00Z on the server when the task
+  is next edited. `jiff` has no later instant.
+- A task with more than 50 comments whose thread keeps answering 5xx stops each pull there. The
+  next pull tries again.
 
 ---
 

@@ -7,6 +7,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tui_do_core::config::columns::ColumnLayout;
+use tui_do_core::models::datetime::Timestamp;
 use tui_do_core::models::{Label, LabelId, Project, ProjectId, Task, TaskId, User, UserId};
 use tui_do_core::store::{Mutation, ProjectCounts, QueueHealth, Subject, TaskCount, TaskOrder};
 use tui_do_core::sync::{Phase, PullReport, PushReport, Stage, SyncReport};
@@ -6114,6 +6115,108 @@ fn a_comment_is_queued_as_html_and_shown_in_the_open_box() {
 }
 
 #[test]
+fn a_comment_stays_typed_when_its_task_has_left_the_list() {
+    let mut model = commenting("hello");
+    // Done or moved on another machine while the box was open.
+    answer(&mut model, vec![task(2, "second")]);
+    assert!(press_code(&mut model, KeyCode::Enter).is_empty());
+    let Some(Modal::Comments(state)) = model.modals.last() else {
+        panic!("the box stays open");
+    };
+    assert_eq!(state.input.value(), "hello");
+}
+
+#[test]
+fn a_heading_that_appears_with_time_does_not_push_the_selection_off_screen() {
+    let due = |minutes: i64| {
+        Timestamp::from(Some(
+            here().timestamp() + jiff::SignedDuration::from_mins(minutes),
+        ))
+    };
+    // One task about to be overdue, over a screenful due later today.
+    let tasks: Vec<Task> = (1..=80)
+        .map(|id| Task {
+            due_date: due(if id == 1 { 1 } else { 60 }),
+            ..task(id, "same day")
+        })
+        .collect();
+    let at = |rows: usize| {
+        let mut model = loaded();
+        answer(&mut model, tasks.clone());
+        press(&mut model, 'g');
+        press(&mut model, 'g');
+        for _ in 0..rows {
+            press_code(&mut model, KeyCode::Down);
+        }
+        model
+    };
+    let last_row = (0..80)
+        .take_while(|rows| at(*rows).list.offset == 0)
+        .last()
+        .unwrap();
+    let mut model = at(last_row);
+    update(
+        &mut model,
+        Msg::Tick(
+            here()
+                .checked_add(jiff::SignedDuration::from_mins(2))
+                .unwrap(),
+        ),
+    );
+    assert!(
+        model.list.offset > 0,
+        "row {last_row} was pushed off screen"
+    );
+}
+
+#[test]
+fn a_refused_comment_comes_back_to_be_sent_again() {
+    let refused = |text: &str| {
+        Msg::Sync(SyncEvent::CommentRefused {
+            task: TaskId(1),
+            comment: text.to_string(),
+        })
+    };
+    let typed = |model: &Model| match model.modals.last() {
+        Some(Modal::Comments(state)) => state.input.value().to_string(),
+        other => panic!("the box is not open: {other:?}"),
+    };
+    let mut model = commenting("");
+    update(&mut model, refused("<p>a&lt;b &amp; &amp;lt;</p>"));
+    assert_eq!(typed(&model), "a<b & &lt;", "into the open box");
+
+    // Not over what is being typed, and not lost for it.
+    update(&mut model, refused("<p>second</p>"));
+    assert_eq!(typed(&model), "a<b & &lt;");
+    press_code(&mut model, KeyCode::Esc);
+    press(&mut model, 'c');
+    assert_eq!(typed(&model), "second");
+    press_code(&mut model, KeyCode::Esc);
+    press(&mut model, 'c');
+    assert_eq!(typed(&model), "", "given back once");
+}
+
+#[test]
+fn a_paste_is_one_piece_of_text_and_never_commands() {
+    let mut model = commenting("");
+    let effects = update(
+        &mut model,
+        Msg::Paste("one\r\ntwo\n\tthree\u{1b}\n".to_string()),
+    );
+    assert!(effects.is_empty(), "nothing is sent until Enter");
+    let Some(Modal::Comments(state)) = model.modals.last() else {
+        panic!("the box stays open");
+    };
+    assert_eq!(state.input.value(), "one two  three");
+
+    // `x` would delete a task.
+    let mut model = loaded();
+    assert!(update(&mut model, Msg::Paste("xxq".to_string())).is_empty());
+    assert_eq!(model.data.tasks.len(), 3);
+    assert!(model.running);
+}
+
+#[test]
 fn an_empty_comment_sends_nothing() {
     let mut model = commenting("   ");
     assert!(press_code(&mut model, KeyCode::Enter).is_empty());
@@ -6320,4 +6423,332 @@ fn z_t_goes_light_then_dark_then_back_and_remembers_each() {
     assert!(effects.is_empty());
     let toast = model.status.toast.as_ref().unwrap();
     assert!(toast.text.contains("no color"), "{}", toast.text);
+}
+
+#[test]
+fn angle_brackets_resize_the_focused_pane_and_remember_it() {
+    let mut model = loaded();
+    let widths = |model: &Model| {
+        let frames = model.frames();
+        let side = |pane: Option<ratatui::layout::Rect>| pane.map_or(0, |pane| pane.width);
+        (
+            side(frames.sidebar),
+            frames.list.width,
+            side(frames.preview),
+        )
+    };
+    assert_eq!(widths(&model), (32, 75, 53));
+
+    // The list trades with the preview first.
+    let effects = press(&mut model, '<');
+    assert_eq!(widths(&model), (32, 70, 58));
+    assert!(
+        matches!(effects[..], [Effect::RememberWidths(w)] if w.preview == Some(58) && w.sidebar.is_none())
+    );
+    press(&mut model, '>');
+    assert_eq!(widths(&model), (32, 75, 53));
+
+    model.focus = Focus::Preview;
+    press(&mut model, '>');
+    assert_eq!(widths(&model), (32, 70, 58));
+    model.focus = Focus::Sidebar;
+    press(&mut model, '<');
+    assert_eq!(widths(&model), (27, 75, 58));
+
+    // Every pane stops at a limit, says so, and asks for nothing to be saved.
+    for (focus, key, limit) in [
+        (Focus::Sidebar, '<', (16, 86, 58)),
+        (Focus::Preview, '>', (16, 30, 114)),
+        (Focus::List, '>', (16, 120, 24)),
+        (Focus::Sidebar, '>', (106, 30, 24)),
+        (Focus::List, '>', (16, 120, 24)),
+    ] {
+        model.focus = focus;
+        for _ in 0..40 {
+            press(&mut model, key);
+        }
+        assert_eq!(widths(&model), limit, "{focus:?} {key}");
+        assert!(press(&mut model, key).is_empty());
+        let said = &model.status.toast.as_ref().unwrap().text;
+        assert!(said.starts_with("As "), "{said}");
+    }
+
+    press(&mut model, 'z');
+    let effects = press(&mut model, '=');
+    assert_eq!(widths(&model), (32, 75, 53));
+    assert!(matches!(effects[..], [Effect::RememberWidths(w)] if w == Default::default()));
+}
+
+#[test]
+fn a_chosen_width_is_squeezed_by_a_small_window_and_comes_back() {
+    let mut model = loaded();
+    update(&mut model, Msg::Resize(308, 40));
+    model.panes.widths.preview = Some(192);
+    assert_eq!(model.frames().preview.unwrap().width, 192);
+    update(&mut model, Msg::Resize(160, 40));
+    assert_eq!(model.frames().list.width, 30);
+    update(&mut model, Msg::Resize(308, 40));
+    assert_eq!(model.frames().preview.unwrap().width, 192);
+
+    // Narrowing the sidebar beside a squeezed preview gives the columns to the list.
+    update(&mut model, Msg::Resize(160, 40));
+    model.focus = Focus::Sidebar;
+    press(&mut model, '<');
+    assert_eq!(model.frames().list.width, 35);
+}
+
+#[test]
+fn z_z_gives_a_pane_the_window_until_the_keyboard_leaves_it() {
+    let mut model = loaded();
+    let before = model.frames();
+    for focus in [Focus::Sidebar, Focus::List, Focus::Preview] {
+        for leave in [KeyCode::Esc, KeyCode::Tab, KeyCode::Char('z')] {
+            model.focus = focus;
+            press(&mut model, 'z');
+            assert!(press(&mut model, 'z').is_empty(), "nothing to remember");
+            let frames = model.frames();
+            let pane = match focus {
+                Focus::Sidebar => frames.sidebar.unwrap(),
+                Focus::List => frames.list,
+                Focus::Preview => frames.preview.unwrap(),
+            };
+            assert_eq!((pane.x, pane.width), (0, 160), "{focus:?}");
+            assert!(press(&mut model, '>').is_empty(), "no edge to move");
+            if focus == Focus::Sidebar {
+                let drawn = screen_text(&model, ratatui::layout::Rect::new(0, 0, 160, 40));
+                assert!(!drawn.contains(&"second".to_string()), "the list is hidden");
+            }
+
+            if leave == KeyCode::Char('z') {
+                press(&mut model, 'z');
+            }
+            press_code(&mut model, leave);
+            assert_eq!(model.zoom(), None);
+            assert_eq!(model.frames(), before, "{focus:?} {leave:?}");
+            assert_eq!(model.focus == focus, leave != KeyCode::Tab);
+        }
+    }
+
+    // The task it was showing goes away: the list comes back rather than a blank screen.
+    model.focus = Focus::Preview;
+    press(&mut model, 'z');
+    press(&mut model, 'z');
+    answer(&mut model, Vec::new());
+    assert_eq!((model.zoom(), model.focus), (None, Focus::List));
+    assert!(model.panes.zoom.is_none());
+
+    // One pane on screen already has everything.
+    update(&mut model, Msg::Resize(60, 30));
+    press(&mut model, 'z');
+    press(&mut model, 'z');
+    assert_eq!(model.zoom(), None);
+}
+
+#[test]
+fn the_selection_stays_on_screen_while_the_list_changes_width() {
+    let mut model = loaded();
+    for column in model.layouts.iter_mut().flat_map(|l| &mut l.columns) {
+        column.wrap = true;
+    }
+    let long = "fits on one line until the list is narrow";
+    answer(
+        &mut model,
+        (1..=60)
+            .map(|id| task(id, &format!("t{id} {long}")))
+            .collect(),
+    );
+    press(&mut model, 'G');
+    for key in ['<', '<', '<', '<', '<', '<', '<', '<', '<', '>', '>', '>'] {
+        press(&mut model, key);
+        assert!(on_screen(&model).contains(&"t60".to_string()), "{key}");
+    }
+    press(&mut model, 'z');
+    press(&mut model, 'z');
+    assert!(on_screen(&model).contains(&"t60".to_string()));
+    let footer = |model: &Model| screen_text(model, model.frames().status).join(" ");
+    let hints = footer(&model);
+    assert!(hints.contains("z z all panes"), "{hints}");
+    assert!(
+        !hints.contains("full window") && !hints.contains("wider"),
+        "{hints}"
+    );
+    press_code(&mut model, KeyCode::Esc);
+    assert!(on_screen(&model).contains(&"t60".to_string()));
+
+    // Showing a pane again takes its columns from the list as well.
+    press(&mut model, 'z');
+    press(&mut model, 'p');
+    model.panes.widths.preview = Some(192);
+    for key in ['g', 'g', 'G'] {
+        press(&mut model, key);
+    }
+    press(&mut model, 'z');
+    press(&mut model, 'z');
+    for key in ['s', 'p'] {
+        press(&mut model, 'z');
+        press(&mut model, key);
+        assert!(on_screen(&model).contains(&"t60".to_string()), "z {key}");
+    }
+}
+
+/// Every word drawn in the task list.
+fn on_screen(model: &Model) -> Vec<String> {
+    screen_text(model, model.frames().list)
+}
+
+/// Every word drawn in `area`, from the screen itself.
+fn screen_text(model: &Model, area: ratatui::layout::Rect) -> Vec<String> {
+    let (width, height) = model.size;
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| tui_do_ui::view(model, frame))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    (area.top()..area.bottom())
+        .flat_map(|y| {
+            let row: String = (area.left()..area.right())
+                .map(|x| buffer[(x, y)].symbol())
+                .collect();
+            row.split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn the_keyboard_leaves_the_preview_when_its_last_task_goes() {
+    let mut model = loaded();
+    model.focus = Focus::Preview;
+    answer(&mut model, Vec::new());
+    assert_eq!(model.focus, Focus::List);
+}
+
+#[test]
+fn shift_and_an_arrow_resize_the_edit_form() {
+    let mut model = loaded();
+    update(&mut model, Msg::Resize(160, 40));
+    open_edit(&mut model);
+    let mut arrow = |code, times| {
+        let mut last = Vec::new();
+        for _ in 0..times {
+            last = update(
+                &mut model,
+                Msg::Key(KeyEvent::new(code, KeyModifiers::SHIFT)),
+            );
+        }
+        (model.panes.widths.edit_size(model.size), last)
+    };
+
+    let (size, effects) = arrow(KeyCode::Right, 1);
+    assert_eq!(size, (82, 4));
+    // Only the side that moved is a choice; the other still follows the default.
+    assert!(
+        matches!(effects[..], [Effect::RememberWidths(w)] if w.edit_width == Some(82) && w.edit_lines.is_none())
+    );
+    assert_eq!(arrow(KeyCode::Down, 1).0, (82, 6));
+
+    // Each side stops at a limit, and asks for nothing more to be saved.
+    for (code, limit) in [
+        (KeyCode::Right, (160, 6)),
+        (KeyCode::Down, (160, 32)),
+        (KeyCode::Left, (40, 32)),
+        (KeyCode::Up, (40, 2)),
+    ] {
+        assert_eq!(arrow(code, 40), (limit, Vec::new()), "{code:?}");
+    }
+
+    // The arrows did not reach the text, and a small window only squeezes the choice.
+    let Some(Modal::Edit(state)) = model.modals.last() else {
+        panic!("the form closed");
+    };
+    assert_eq!(state.title.value(), state.before.title);
+    model.panes.widths.edit_width = Some(150);
+    update(&mut model, Msg::Resize(60, 20));
+    assert_eq!(model.panes.widths.edit_size(model.size), (60, 2));
+    update(&mut model, Msg::Resize(160, 40));
+    assert_eq!(model.panes.widths.edit_size(model.size), (150, 2));
+
+    press_code(&mut model, KeyCode::Esc);
+    press(&mut model, 'z');
+    press(&mut model, '=');
+    assert_eq!(model.panes.widths.edit_size(model.size), (72, 4));
+}
+
+#[test]
+fn up_and_down_move_by_the_rows_of_the_description() {
+    let mut model = loaded();
+    update(&mut model, Msg::Resize(160, 40));
+    open_edit(&mut model);
+    let wrapped = "w".repeat(70); // One row of 56 and one of 14.
+    let text = format!("first line\n\n{wrapped}\n日本語 last");
+    press_code(&mut model, KeyCode::Tab);
+    if let Some(Modal::Edit(state)) = model.modals.last_mut() {
+        state.description = tui_do_ui::modal::TextInput::multiline(text.clone());
+    }
+    let mut at = |code, mods| {
+        update(&mut model, Msg::Key(KeyEvent::new(code, mods)));
+        let Some(Modal::Edit(state)) = model.modals.last() else {
+            panic!("the form closed");
+        };
+        assert_eq!(state.description.value(), text);
+        state.description.cursor()
+    };
+    let none = KeyModifiers::NONE;
+    let last = text.rfind('\n').unwrap() + 1;
+
+    // From column 11 of the last line, through a wrapped line and an empty one.
+    assert_eq!(at(KeyCode::Up, none), 12 + 56 + 11);
+    assert_eq!(at(KeyCode::Up, none), 12 + 11);
+    assert_eq!(at(KeyCode::Up, none), 11);
+    assert_eq!(at(KeyCode::Up, none), 10);
+    assert_eq!(at(KeyCode::Up, none), 10, "the first row is the top");
+    // And back, to the column it set out from.
+    for _ in 0..3 {
+        at(KeyCode::Down, none);
+    }
+    assert_eq!(at(KeyCode::Down, none), text.len());
+    assert_eq!(at(KeyCode::Down, none), text.len());
+
+    // Home and End are the line's; with Ctrl, the text's.
+    assert_eq!(at(KeyCode::Home, none), last);
+    assert_eq!(at(KeyCode::Right, none), last + 3);
+    // Two cells in, because the character passed is two wide.
+    assert_eq!(at(KeyCode::Up, none), 12 + 56 + 2);
+    assert_eq!(at(KeyCode::Home, none), 12);
+    assert_eq!(at(KeyCode::End, none), 12 + 70);
+    assert_eq!(at(KeyCode::Home, KeyModifiers::CONTROL), 0);
+    assert_eq!(at(KeyCode::End, KeyModifiers::CONTROL), text.len());
+
+    // A page is the four lines on screen.
+    assert_eq!(at(KeyCode::PageUp, none), 10);
+    assert_eq!(at(KeyCode::PageDown, none), text.len());
+}
+
+#[test]
+fn the_description_scrolls_only_at_its_edges() {
+    let mut model = loaded();
+    update(&mut model, Msg::Resize(160, 40));
+    open_edit(&mut model);
+    press_code(&mut model, KeyCode::Tab);
+    if let Some(Modal::Edit(state)) = model.modals.last_mut() {
+        let lines: Vec<String> = (0..10).map(|n| n.to_string()).collect();
+        state.description = tui_do_ui::modal::TextInput::multiline(lines.join("\n"));
+    }
+    update(&mut model, Msg::Resize(160, 40));
+    let mut tops = |code, times| -> Vec<usize> {
+        (0..times)
+            .map(|_| {
+                press_code(&mut model, code);
+                match model.modals.last() {
+                    Some(Modal::Edit(state)) => state.top,
+                    _ => panic!("the form closed"),
+                }
+            })
+            .collect()
+    };
+    // Rows 6 to 9 are showing; the caret climbs them before the text moves.
+    assert_eq!(tops(KeyCode::Up, 5), [6, 6, 6, 5, 4]);
+    assert_eq!(tops(KeyCode::Down, 5), [4, 4, 4, 5, 6]);
 }

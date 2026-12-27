@@ -272,6 +272,8 @@ impl TextDecorator for Deco {
     }
 }
 
+use std::borrow::Cow;
+
 use ratatui::text::{Line, Span};
 
 /// What html2text is handed for a quote's bar, and what it is drawn as.
@@ -399,6 +401,36 @@ fn style_rgb(style: Style) -> Option<(u8, u8, u8)> {
     }
 }
 
+/// Keep the columns of a table drawn in box characters, where the pane is wide enough.
+///
+/// Runs of spaces collapse on the way through HTML, which is right for prose and moves
+/// every column of a pasted table. Spaces that cannot collapse cannot wrap either, so a
+/// table wider than the pane is left to wrap by the word. Only a line that opens with a box
+/// character is touched, and none inside a code block, which keeps its own spaces.
+fn keep_drawn_table(description: &str, width: u16) -> Cow<'_, str> {
+    let (mut fenced, mut in_table, mut widest) = (false, false, 0);
+    let mut lines = Vec::new();
+    for line in description.lines() {
+        let text = line.trim();
+        if text.starts_with("```") || text.starts_with("~~~") {
+            fenced = !fenced;
+        }
+        // Four spaces open a code block, except part way through something.
+        let code = fenced || (line.starts_with("    ") && !in_table);
+        in_table = !code && text.starts_with(|c| ('\u{2500}'..='\u{257f}').contains(&c));
+        lines.push(if in_table {
+            widest = widest.max(crate::rows::display_width(text));
+            Cow::Owned(text.replace(' ', "\u{a0}"))
+        } else {
+            Cow::Borrowed(line)
+        });
+    }
+    if widest == 0 || widest > width {
+        return Cow::Borrowed(description);
+    }
+    Cow::Owned(lines.join("\n"))
+}
+
 /// A task's description, ready to draw.
 ///
 /// `width` is columns, `theme` decides every colour. Answers an empty vector for an empty
@@ -424,7 +456,7 @@ pub fn render(description: &str, width: u16, theme: Theme) -> Vec<Line<'static>>
         options.extension.table = true;
         options.extension.strikethrough = true;
         options.extension.autolink = true;
-        comrak::markdown_to_html(description, &options)
+        comrak::markdown_to_html(&keep_drawn_table(description, width), &options)
     };
 
     // Overflow allowed: nesting deeper than the pane is wide is otherwise `TooNarrow`, and
@@ -454,7 +486,9 @@ pub fn render(description: &str, width: u16, theme: Theme) -> Vec<Line<'static>>
                             .tag
                             .iter()
                             .fold(Style::new(), |acc, next| acc.patch(*next));
-                        Span::styled(tagged.s.clone(), style)
+                        // Back to ordinary spaces, so text copied off the screen is what
+                        // was written.
+                        Span::styled(tagged.s.replace('\u{a0}', " "), style)
                     })
                     .collect::<Vec<Span<'static>>>(),
             ))
@@ -850,6 +884,35 @@ mod tests {
             !joined.contains("color:red") && !joined.contains("color: red"),
             "style content leaked into the rendered description: {lines:?}"
         );
+    }
+
+    #[test]
+    fn a_drawn_table_keeps_its_columns_where_it_fits() {
+        let table = " │ #  │ Tool    │\n  ├────┼─────────┤\n  │ 1  │ nerdlog │\n  │ 10 │ dtop    │";
+        assert_eq!(
+            rendered(table, 40),
+            vec![
+                "│ #  │ Tool    │",
+                "├────┼─────────┤",
+                "│ 1  │ nerdlog │",
+                "│ 10 │ dtop    │",
+            ]
+        );
+        // Too narrow for it: words wrap, and nothing is lost.
+        let narrow = rendered(table, 10).join(" ");
+        assert!(narrow.contains("nerdlog") && narrow.contains("dtop"));
+        // Lists, headings and code that merely hold a box character are left alone.
+        for text in [
+            "- one ─ two",
+            "1. a │ b",
+            "## ── Notes ──",
+            "```\n└── src\n    └── main.rs\n```",
+            "code:\n\n    ── a  b ──",
+        ] {
+            assert_eq!(keep_drawn_table(text, 40), text);
+        }
+        // Prose beside a table still loses its extra spaces.
+        assert_eq!(rendered("two  spaces\n──", 40)[0], "two spaces");
     }
 
     #[test]

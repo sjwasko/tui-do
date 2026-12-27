@@ -19,12 +19,12 @@
 │                      │┃     ┃ Undo the last change                                   U ┃                             │
 │                      │┃     ┃ Light, dark or terminal colors                       z t ┃                             │
 │                      │┃     ┃ Back to the list, then out of a search               Esc ┃                             │
+│                      │┃     ┃ This pane in the full window, or all                 z z ┃                             │
 │                      │┃     ┃ Show or hide completed tasks                         z d ┃                             │
 │                      │┃     ┃ Open the selected task                             Enter ┃                             │
 │                      │┃     ┃ Edit the selected task                                 e ┃                             │
 │                      │┃     ┃ Open a link in the selected task                       o ┃                             │
 │                      │┃     ┃ Delete the task                                  x / Del ┃                             │
-│                      │┃     ┃ Color set: blue, green or calm                       z c ┃                             │
 │                      │┃     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                             │
 │                      │┃                                                      ┃│                                      │
 │                      │┃                                                      ┃│                                      │

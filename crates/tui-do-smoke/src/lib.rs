@@ -258,6 +258,7 @@ impl Harness {
             Effect::RememberProject(_)
             | Effect::RememberMode(_)
             | Effect::RememberColors(_)
+            | Effect::RememberWidths(_)
             | Effect::Quit => Vec::new(),
             other => panic!("the harness has no arm for {other:?}"),
         }
